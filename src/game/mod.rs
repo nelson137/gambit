@@ -93,3 +93,35 @@ impl LoadGame {
         Self::new(default(), 0, 1, MenuState::Menu)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::utils::GameTestPlugin;
+
+    use super::{menu::test::TestMenuStateInGamePlugin, panels::CapturesImage, *};
+
+    #[test]
+    fn startup_fen_shows_capture_images() {
+        // Only the kings are left, so each player has captured every piece type.
+        let fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(TestMenuStateInGamePlugin);
+        app.add_plugins(GameUiPlugin);
+        app.insert_resource(CliArgs { fen: Some(fen.to_string()) });
+        app.add_systems(PostStartup, load_game_on_startup);
+        app.update();
+
+        let world = app.world_mut();
+        let mut q_captures_images =
+            world.query_filtered::<(&Node, &ImageNode), With<CapturesImage>>();
+        let captures_images: Vec<_> = q_captures_images.iter(world).collect();
+
+        assert_eq!(10, captures_images.len());
+        for (node, image) in captures_images {
+            assert_eq!(Display::Flex, node.display);
+            assert_ne!(Handle::default(), image.image);
+        }
+    }
+}

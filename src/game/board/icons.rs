@@ -1,16 +1,14 @@
 use bevy::prelude::*;
 use chess::{File, Rank};
 
-use crate::{
-    debug_name,
-    game::{LoadGame, consts::z},
-};
+use crate::game::{LoadGame, consts::z};
 
 use super::{BoardState, PieceColor, Square, Tile, TilesMap};
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 #[require(Visibility::Hidden, GlobalZIndex(z::G_END_GAME_ICONS))]
 pub(super) enum EndGameIcon {
+    #[default]
     Winner,
     LoserBlack,
     LoserWhite,
@@ -52,45 +50,45 @@ impl EndGameIcons {
     }
 }
 
-pub(super) fn spawn_end_game_icons(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub(super) fn end_game_icons(mut commands: Commands) {
     let winner = commands
-        .spawn((
-            debug_name!("Winner Icon"),
-            EndGameIcon::Winner,
-            ImageNode::new(asset_server.load("images/checkmate/winner.png")),
-        ))
+        .spawn_scene(bsn! {
+            #WinnerIcon
+            template_value(EndGameIcon::Winner)
+            ImageNode { image: "images/checkmate/winner.png" }
+        })
         .id();
 
     let loser_black = commands
-        .spawn((
-            debug_name!("Black Loser Icon"),
-            EndGameIcon::LoserBlack,
-            ImageNode::new(asset_server.load("images/checkmate/loser-black.png")),
-        ))
+        .spawn_scene(bsn! {
+            #BlackLoserIcon
+            template_value(EndGameIcon::LoserBlack)
+            ImageNode { image: "images/checkmate/loser-black.png" }
+        })
         .id();
 
     let loser_white = commands
-        .spawn((
-            debug_name!("White Loser Icon"),
-            EndGameIcon::LoserWhite,
-            ImageNode::new(asset_server.load("images/checkmate/loser-white.png")),
-        ))
+        .spawn_scene(bsn! {
+            #WhiteLoserIcon
+            template_value(EndGameIcon::LoserWhite)
+            ImageNode { image: "images/checkmate/loser-white.png" }
+        })
         .id();
 
     let draw_black = commands
-        .spawn((
-            debug_name!("Black Draw Icon"),
-            EndGameIcon::DrawBlack,
-            ImageNode::new(asset_server.load("images/draw/draw-black.png")),
-        ))
+        .spawn_scene(bsn! {
+            #BlackDrawIcon
+            template_value(EndGameIcon::DrawBlack)
+            ImageNode { image: "images/draw/draw-black.png" }
+        })
         .id();
 
     let draw_white = commands
-        .spawn((
-            debug_name!("White Draw Icon"),
-            EndGameIcon::DrawWhite,
-            ImageNode::new(asset_server.load("images/draw/draw-white.png")),
-        ))
+        .spawn_scene(bsn! {
+            #WhiteDrawIcon
+            template_value(EndGameIcon::DrawWhite)
+            ImageNode { image: "images/draw/draw-white.png" }
+        })
         .id();
 
     commands.insert_resource(EndGameIcons {
@@ -99,7 +97,7 @@ pub(super) fn spawn_end_game_icons(mut commands: Commands, asset_server: Res<Ass
         loser_white,
         draw_black,
         draw_white,
-    })
+    });
 }
 
 #[derive(Event, Debug)]

@@ -8,7 +8,6 @@ use bevy::prelude::*;
 use chess::{Piece, Rank};
 
 use crate::{
-    debug_name, debug_name_f,
     game::{LoadGame, consts::z},
     utils::NoopExts,
 };
@@ -21,7 +20,7 @@ macro_rules! asset_path {
     };
 }
 
-#[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Component, Debug, Default, PartialEq, Eq)]
 #[require(ZIndex(z::PIECE))]
 pub struct PieceMeta {
     pub color: PieceColor,
@@ -53,6 +52,12 @@ impl PieceMeta {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PieceColor(pub chess::Color);
+
+impl Default for PieceColor {
+    fn default() -> Self {
+        Self(chess::Color::White)
+    }
+}
 
 impl From<chess::Color> for PieceColor {
     fn from(color: chess::Color) -> Self {
@@ -113,6 +118,12 @@ impl PieceColor {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PieceType(pub Piece);
+
+impl Default for PieceType {
+    fn default() -> Self {
+        Self(Piece::Pawn)
+    }
+}
 
 impl From<chess::Piece> for PieceType {
     fn from(typ: chess::Piece) -> Self {
@@ -180,7 +191,6 @@ impl PieceType {
 pub(super) fn spawn_pieces_on_load_game(
     load_game: On<LoadGame>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     tiles_map: Res<TilesMap>,
     mut pieces_map: ResMut<PiecesMap>,
     q_pieces: Query<Entity, With<PieceMeta>>,
@@ -191,34 +201,33 @@ pub(super) fn spawn_pieces_on_load_game(
 
     for square in chess::ALL_SQUARES.map(Square::new) {
         let Some(info) = load_game.board.get_piece_meta(square) else { continue };
-        let image_path = info.asset_path();
+        let tile = tiles_map.at(square);
 
         let piece_entity = commands
-            .spawn((
-                debug_name_f!("Piece ({} {}) ({square})", info.color, info.typ),
-                info,
-                square,
-                ImageNode::new(asset_server.load(image_path)),
+            .spawn_scene(bsn! {
+                ChildOf({ tile })
+                Name::new(format!("Piece ({} {}) ({square})", info.color, info.typ))
+                template_value(info)
+                template_value(square)
+                ImageNode { image: { info.asset_path() } }
                 Node {
                     position_type: PositionType::Absolute,
                     top: px(0.0),
                     left: px(0.0),
                     width: percent(100.0),
                     height: percent(100.0),
-                    ..default()
-                },
-            ))
-            .observe(crate::game::mouse::Dragging::on_add)
-            .observe(crate::game::mouse::Dragging::on_remove)
-            .observe(super::move_piece)
-            .observe(super::unselect_on_move_piece)
-            .observe(Animating::on_remove)
-            .observe(super::on_piece_captured)
-            .observe(super::PromotingPiece::on_add)
-            .observe(super::PromotingPiece::on_remove)
+                }
+                on(crate::game::mouse::Dragging::on_add)
+                on(crate::game::mouse::Dragging::on_remove)
+                on(super::move_piece)
+                on(super::unselect_on_move_piece)
+                on(Animating::on_remove)
+                on(super::on_piece_captured)
+                on(super::PromotingPiece::on_add)
+                on(super::PromotingPiece::on_remove)
+            })
             .id();
 
-        commands.entity(tiles_map.at(square)).add_child(piece_entity);
         pieces_map.set(square, piece_entity);
     }
 }
@@ -277,7 +286,7 @@ impl Plugin for PieceAnimationPlugin {
     fn build(&self, app: &mut App) {
         app.noop()
             .init_resource::<IsPieceAnimationPluginAdded>()
-            .add_systems(Startup, spawn_animation_layer)
+            .add_systems(Startup, animation_layer.spawn())
             .add_systems(Update, animate_pieces)
             .noop();
     }
@@ -286,22 +295,21 @@ impl Plugin for PieceAnimationPlugin {
 #[derive(Default, Resource)]
 struct IsPieceAnimationPluginAdded;
 
-#[derive(Component)]
-#[require(GlobalZIndex(z::G_PIECE_MOVE))]
+#[derive(Component, Clone, Default)]
 struct AnimationLayer;
 
-fn spawn_animation_layer(mut commands: Commands) {
-    commands.spawn((
-        debug_name!("Animation Layer"),
-        AnimationLayer,
+fn animation_layer() -> impl Scene {
+    bsn! {
+        #AnimationLayer
+        AnimationLayer
+        GlobalZIndex(z::G_PIECE_MOVE)
         Node {
-            top: px(0.0),
-            left: px(0.0),
-            width: percent(100.0),
-            height: percent(100.0),
-            ..default()
-        },
-    ));
+            top: px(0),
+            left: px(0),
+            width: percent(100),
+            height: percent(100),
+        }
+    }
 }
 
 /// Setup `entity` (the piece) for animation.
