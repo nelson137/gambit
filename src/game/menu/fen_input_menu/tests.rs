@@ -1,0 +1,2308 @@
+use std::{fmt, str::FromStr, sync::LazyLock};
+
+use bevy::{
+    ecs::system::SystemState,
+    input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    },
+    input_focus::{FocusCause, InputFocus},
+    ui_widgets::{Activate, ValueChange},
+    window::PrimaryWindow,
+};
+
+use super::{super::MenuState, *};
+
+static NONE: LazyLock<String> = LazyLock::new(|| Color::NONE.to_srgba().to_hex());
+static RED: LazyLock<String> = LazyLock::new(|| palettes::css::RED.to_hex());
+
+/// A FEN that differs from the default FEN in every position control.
+///
+/// `FenBuilder::non_default` builds the same FEN. The en passant square is `e4` and not the `e3` of
+/// a standard FEN because the `chess` crate prints the square of the pawn that can be captured, and
+/// that is the form in which the menu shows the FEN.
+const NON_DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - e4 5 10";
+
+/// A FEN with White in check, which a board only allows with White to move.
+const WHITE_IN_CHECK_FEN: &str = "4k3/8/8/8/4r3/8/8/4K3 w - - 0 1";
+
+/// A FEN with no rook on h1, and without the White kingside castle right that needs that rook.
+const NO_H1_ROOK_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w Qkq - 0 1";
+
+/// `NO_H1_ROOK_FEN` with the White kingside castle right added, which cannot become a board.
+const CASTLE_RIGHT_WITHOUT_ROOK_FEN: &str =
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w KQkq - 0 1";
+
+#[derive(Clone)]
+struct FenBuilder {
+    bb: chess::BoardBuilder,
+    halfmove_clock: u8,
+    fullmove_count: u16,
+}
+
+impl Default for FenBuilder {
+    fn default() -> Self {
+        Self { bb: default(), halfmove_clock: 0, fullmove_count: 1 }
+    }
+}
+
+impl FenBuilder {
+    /// Return a builder for `NON_DEFAULT_FEN`.
+    fn non_default() -> Self {
+        Self::default()
+            .side_to_move(chess::Color::Black)
+            .en_passant(Some(chess::File::E))
+            .castle_rights(chess::CastleRights::NoRights, chess::CastleRights::NoRights)
+            .halfmove_clock(5)
+            .fullmove_count(10)
+    }
+
+    fn side_to_move(mut self, color: chess::Color) -> Self {
+        self.bb.side_to_move(color);
+        self
+    }
+
+    fn en_passant(mut self, file: Option<chess::File>) -> Self {
+        self.bb.en_passant(file);
+        self
+    }
+
+    fn castle_rights(mut self, white: chess::CastleRights, black: chess::CastleRights) -> Self {
+        self.bb.castle_rights(chess::Color::White, white);
+        self.bb.castle_rights(chess::Color::Black, black);
+        self
+    }
+
+    fn halfmove_clock(mut self, moves: u8) -> Self {
+        self.halfmove_clock = moves;
+        self
+    }
+
+    fn fullmove_count(mut self, moves: u16) -> Self {
+        self.fullmove_count = moves;
+        self
+    }
+}
+
+impl fmt::Display for FenBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let bb_fen = self.bb.to_string();
+        let bb_fen = &bb_fen[..bb_fen.len() - " 0 1".len()];
+        write!(f, "{bb_fen} {} {}", self.halfmove_clock, self.fullmove_count)
+    }
+}
+
+impl fmt::Debug for FenBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl PartialEq<String> for FenBuilder {
+    fn eq(&self, other: &String) -> bool {
+        self.to_string().eq(other)
+    }
+}
+
+impl PartialEq<&str> for FenBuilder {
+    fn eq(&self, other: &&str) -> bool {
+        self.to_string().eq(other)
+    }
+}
+
+impl PartialEq<FenBuilder> for String {
+    fn eq(&self, other: &FenBuilder) -> bool {
+        other.to_string().eq(self)
+    }
+}
+
+impl PartialEq<FenBuilder> for &str {
+    fn eq(&self, other: &FenBuilder) -> bool {
+        other.to_string().eq(self)
+    }
+}
+
+/// The games that the menu asks to load.
+///
+/// Each entry holds the board, the halfmove clock, and the fullmove count of one `LoadGame`.
+#[derive(Resource, Default)]
+struct LoadedGames(Vec<(chess::Board, u8, u16)>);
+
+/// An app that runs the FEN input menu, with helpers that drive it the way a user does.
+struct TestBed {
+    app: App,
+}
+
+// Setup
+impl TestBed {
+    /// Build an app with only the plugins that the menu needs, and enter the FEN input menu.
+    ///
+    /// The UI and feathers plugins are left out, so no font is ever applied to an `EditableText`.
+    /// Adding those two is not enough: they depend on more plugins in turn, such as picking,
+    /// windowing and shaders. Every text layout stays empty, and layout-based cursor and selection
+    /// operations such as `select_all` do not work. Set a value with `set_editable_text_value`,
+    /// which does not depend on the layout.
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_plugins(bevy::app::TaskPoolPlugin::default());
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.add_plugins(bevy::scene::ScenePlugin);
+        app.add_plugins(bevy::text::TextPlugin);
+        app.add_plugins(bevy::image::ImagePlugin::default());
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.add_plugins(bevy::input::InputPlugin);
+        app.add_plugins(bevy::input_focus::InputFocusPlugin);
+        app.add_plugins(bevy::input_focus::InputDispatchPlugin);
+        app.add_plugins(FenInputMenuPlugin);
+        app.init_state::<MenuState>();
+        app.add_systems(Startup, ui.spawn());
+
+        // A key press goes to the control that has focus by way of the primary window.
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+
+        app.init_resource::<LoadedGames>();
+        app.add_observer(|load: On<LoadGame>, mut loaded_games: ResMut<LoadedGames>| {
+            let game = (load.board, load.half_move_clock, load.full_move_count);
+            loaded_games.0.push(game);
+        });
+
+        // The first frame spawns the menu. Entering the menu runs the second one.
+        let mut test_bed = Self { app };
+        test_bed.update(1);
+        test_bed.enter_fen_input_menu();
+        test_bed
+    }
+}
+
+// App Control
+impl TestBed {
+    fn update(&mut self, n: usize) {
+        for _ in 0..n {
+            self.app.update();
+        }
+    }
+
+    fn element_id<M: Component>(&mut self) -> Entity {
+        let world = self.app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<M>>();
+        q.single(world).unwrap()
+    }
+
+    fn element_mut<M: Component>(&mut self) -> EntityWorldMut<'_> {
+        let id = self.element_id::<M>();
+        self.app.world_mut().entity_mut(id)
+    }
+
+    fn element_set_checkbox<M: Component>(&mut self, checked: bool) {
+        let mut checkbox = self.element_mut::<M>();
+        checkbox.trigger(move |source| ValueChange { source, value: checked, is_final: true });
+        self.update(1);
+    }
+
+    /// Return the text input inside a number input.
+    fn element_number_input_editable<M: Component>(&mut self) -> Entity {
+        let world = self.app.world_mut();
+        let mut state = SystemState::<(
+            Single<&Children, With<M>>,
+            Query<Entity, With<text::EditableText>>,
+        )>::new(world);
+        let (input_children, q_editable) = state.get(world).unwrap();
+        q_editable.iter_many(*input_children).next().unwrap()
+    }
+
+    /// Return the value of a number input.
+    fn element_number_input_value<M: Component>(&mut self) -> String {
+        let editable = self.element_number_input_editable::<M>();
+        let editable = self.app.world().entity(editable);
+        editable.get::<text::EditableText>().unwrap().value().to_string()
+    }
+
+    fn element_focus_number_input<M: Component>(&mut self) {
+        let editable = self.element_number_input_editable::<M>();
+        let world = self.app.world_mut();
+        world.resource_mut::<InputFocus>().set(editable, FocusCause::Pressed);
+        self.update(1);
+    }
+
+    /// Focus a number input and replace its value, without blurring it.
+    fn element_type_number_input<M: Component>(&mut self, value: &str) {
+        self.element_focus_number_input::<M>();
+        let editable = self.element_number_input_editable::<M>();
+        set_editable_text_value(self.app.world_mut(), editable, value);
+        self.update(1);
+    }
+
+    /// Focus a number input, replace its value, and blur it, which commits its value.
+    fn element_commit_number_input<M: Component>(&mut self, value: &str) {
+        self.element_type_number_input::<M>(value);
+        self.clear_focus();
+    }
+
+    /// Focus a number input and blur it without typing.
+    fn element_focus_and_blur_number_input<M: Component>(&mut self) {
+        self.element_focus_number_input::<M>();
+        self.clear_focus();
+    }
+
+    fn element_set_focus<M: Component>(&mut self) {
+        let element = self.element_id::<M>();
+        let world = self.app.world_mut();
+        world.resource_mut::<InputFocus>().set(element, FocusCause::Pressed);
+        self.update(1);
+    }
+
+    /// Press and release a key. The control that has focus receives both.
+    fn press_key(&mut self, key_code: KeyCode, logical_key: Key) {
+        let world = self.app.world_mut();
+        let window = world.query_filtered::<Entity, With<PrimaryWindow>>().single(world).unwrap();
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            let logical_key = logical_key.clone();
+            let text = None;
+            let input = KeyboardInput { key_code, logical_key, state, text, repeat: false, window };
+            self.app.world_mut().write_message(input);
+            self.update(1);
+        }
+    }
+
+    fn press_enter(&mut self) {
+        self.press_key(KeyCode::Enter, Key::Enter);
+    }
+
+    /// Clear the focus, and run two frames so that the load button can react.
+    ///
+    /// The first frame reports the lost focus, but only after `Update`, where the load button is
+    /// updated. So the load button reacts in the second frame.
+    fn clear_focus(&mut self) {
+        let world = self.app.world_mut();
+        world.resource_mut::<InputFocus>().clear();
+        self.update(2);
+    }
+
+    fn enter_fen_input_menu(&mut self) {
+        let world = self.app.world_mut();
+        world.resource_mut::<NextState<MenuState>>().set(MenuState::FenInput);
+        self.update(1);
+    }
+
+    fn leave_fen_input_menu(&mut self) {
+        let world = self.app.world_mut();
+        world.resource_mut::<NextState<MenuState>>().set(MenuState::Main);
+        self.update(1);
+    }
+}
+
+// State
+impl TestBed {
+    fn get_state(&self) -> &FenInputMenuState {
+        self.app.world().resource::<FenInputMenuState>()
+    }
+}
+
+// Controls
+impl TestBed {
+    /// Assert that the FEN text input, every position control and the load button show their
+    /// defaults.
+    #[track_caller]
+    fn assert_default_controls(&mut self) {
+        assert_eq!("", self.get_fen_input_value(), "FEN text input");
+        assert!(!self.get_fen_input_invalid(), "FEN text input invalid");
+
+        self.assert_position_controls(&FenBuilder::default(), "default controls");
+
+        assert!(!self.get_load_button_disabled(), "load button disabled");
+    }
+
+    /// Assert that every position control shows the position of the given FEN.
+    ///
+    /// Each assert message names its control and `case`.
+    #[track_caller]
+    fn assert_position_controls(&mut self, expected: &FenBuilder, case: &str) {
+        let white_to_move = expected.bb.get_side_to_move() == chess::Color::White;
+        assert_eq!(
+            white_to_move,
+            self.get_side_to_move_button_white(),
+            "side to move white | case: {case}"
+        );
+        assert_eq!(
+            !white_to_move,
+            self.get_side_to_move_button_black(),
+            "side to move black | case: {case}"
+        );
+
+        let file = expected.bb.get_en_passant().map(|sq| sq.get_file());
+        let vis = if file.is_some() { Visibility::Visible } else { Visibility::Hidden };
+        assert_eq!(
+            file.is_some(),
+            self.get_en_passant_checkbox(),
+            "en passant checkbox | case: {case}"
+        );
+        assert_eq!(vis, self.get_en_passant_file_menu_vis(), "en passant menu | case: {case}");
+        assert_eq!(vis, self.get_en_passant_file_label_vis(), "en passant label | case: {case}");
+        if let Some(file) = file {
+            assert_eq!(
+                format!("{file:?}"),
+                self.get_en_passant_file_label(),
+                "en passant file | case: {case}"
+            );
+        }
+
+        let white = expected.bb.get_castle_rights(chess::Color::White);
+        let black = expected.bb.get_castle_rights(chess::Color::Black);
+        let (w_k, w_q) = (white.has_kingside(), white.has_queenside());
+        let (b_k, b_q) = (black.has_kingside(), black.has_queenside());
+        assert_eq!(w_k, self.get_castle_rights_w_k(), "white kingside | case: {case}");
+        assert_eq!(w_q, self.get_castle_rights_w_q(), "white queenside | case: {case}");
+        assert_eq!(b_k, self.get_castle_rights_b_k(), "black kingside | case: {case}");
+        assert_eq!(b_q, self.get_castle_rights_b_q(), "black queenside | case: {case}");
+
+        let (half, full) = (expected.halfmove_clock, expected.fullmove_count);
+        assert_eq!(half.to_string(), self.get_halfmove_clock(), "halfmove | case: {case}");
+        assert_eq!(full.to_string(), self.get_fullmove_count(), "fullmove | case: {case}");
+    }
+
+    fn get_fen_input_invalid(&mut self) -> bool {
+        self.element_mut::<FenTextInputContainer>().contains::<FenTextInputInvalid>()
+    }
+
+    fn get_fen_input_border_color(&mut self) -> BorderColor {
+        *self.element_mut::<FenTextInputContainer>().get::<BorderColor>().unwrap()
+    }
+
+    #[track_caller]
+    fn assert_fen_input_border(&mut self, expected: &str) {
+        let border_color = self.get_fen_input_border_color();
+        let sides = [
+            ("top", border_color.top),
+            ("right", border_color.right),
+            ("bottom", border_color.bottom),
+            ("left", border_color.left),
+        ];
+        for (side, color) in sides {
+            assert_eq!(expected, color.to_srgba().to_hex(), "side: {side}");
+        }
+    }
+
+    fn get_fen_input_value(&mut self) -> String {
+        let input = self.element_mut::<FenTextInput>();
+        input.get::<text::EditableText>().unwrap().value().to_string()
+    }
+
+    fn set_fen_input_value(&mut self, fen: &str) {
+        let editable = self.element_id::<FenTextInput>();
+        let world = self.app.world_mut();
+        set_editable_text_value(world, editable, fen);
+    }
+
+    /// Focus the FEN text input and replace its value, then run two frames so that the load button
+    /// can react.
+    ///
+    /// The first frame reports the text edit, but only after `Update`, where the load button is
+    /// updated. So the load button reacts in the second frame.
+    fn type_fen_input_value(&mut self, fen: &str) {
+        self.element_set_focus::<FenTextInput>();
+        self.set_fen_input_value(fen);
+        self.update(2);
+    }
+
+    /// Type the given value into the FEN text input and blur it, which commits the value.
+    fn commit_fen_input_value(&mut self, fen: &str) {
+        self.type_fen_input_value(fen);
+        self.clear_focus();
+    }
+
+    /// Focus the FEN text input and blur it without typing.
+    fn focus_and_blur_fen_input(&mut self) {
+        self.element_set_focus::<FenTextInput>();
+        self.clear_focus();
+    }
+
+    fn get_fen_parse_count(&self) -> usize {
+        self.app.world().resource::<FenParseCount>().0
+    }
+
+    fn get_side_to_move_button_white(&mut self) -> bool {
+        self.element_mut::<SideToMoveRadioButtonWhite>().contains::<ui::Checked>()
+    }
+
+    fn get_side_to_move_button_black(&mut self) -> bool {
+        self.element_mut::<SideToMoveRadioButtonBlack>().contains::<ui::Checked>()
+    }
+
+    fn select_side_to_move(&mut self, color: chess::Color) {
+        let button_id = match color {
+            chess::Color::White => self.element_id::<SideToMoveRadioButtonWhite>(),
+            chess::Color::Black => self.element_id::<SideToMoveRadioButtonBlack>(),
+        };
+        let mut group = self.element_mut::<SideToMoveRadioGroup>();
+        group.trigger(move |source| ValueChange { source, value: button_id, is_final: true });
+        self.update(1);
+    }
+
+    fn get_en_passant_checkbox(&mut self) -> bool {
+        self.element_mut::<EnPassantCheckbox>().contains::<ui::Checked>()
+    }
+
+    fn set_en_passant_checkbox(&mut self, checked: bool) {
+        self.element_set_checkbox::<EnPassantCheckbox>(checked);
+    }
+
+    fn get_en_passant_file_menu_vis(&mut self) -> Visibility {
+        *self.element_mut::<EnPassantMenu>().get::<Visibility>().unwrap()
+    }
+
+    fn set_en_passant_file(&mut self, file: chess::File) {
+        let world = self.app.world_mut();
+        let mut state = SystemState::<(
+            Single<&Children, With<EnPassantMenuPopup>>,
+            Query<(Entity, &EnPassantMenuOption)>,
+        )>::new(world);
+        let (popup_children, q_options) = state.get(world).unwrap();
+        let target = q_options.iter_many(*popup_children).find(|o| o.1.0 == file).unwrap();
+        world.entity_mut(target.0).trigger(|entity| Activate { entity });
+        self.update(1);
+    }
+
+    fn get_en_passant_file_label_vis(&mut self) -> Visibility {
+        *self.element_mut::<EnPassantFileLabel>().get::<Visibility>().unwrap()
+    }
+
+    fn get_en_passant_file_label(&mut self) -> String {
+        self.element_mut::<EnPassantFileLabel>().get::<Text>().unwrap().0.clone()
+    }
+
+    fn get_castle_rights_w_k(&mut self) -> bool {
+        self.element_mut::<CastleRightsWhiteKingsideCheckbox>().contains::<ui::Checked>()
+    }
+
+    fn set_castle_rights_w_k(&mut self, checked: bool) {
+        self.element_set_checkbox::<CastleRightsWhiteKingsideCheckbox>(checked);
+    }
+
+    fn get_castle_rights_w_q(&mut self) -> bool {
+        self.element_mut::<CastleRightsWhiteQueensideCheckbox>().contains::<ui::Checked>()
+    }
+
+    fn set_castle_rights_w_q(&mut self, checked: bool) {
+        self.element_set_checkbox::<CastleRightsWhiteQueensideCheckbox>(checked);
+    }
+
+    fn get_castle_rights_b_k(&mut self) -> bool {
+        self.element_mut::<CastleRightsBlackKingsideCheckbox>().contains::<ui::Checked>()
+    }
+
+    fn set_castle_rights_b_k(&mut self, checked: bool) {
+        self.element_set_checkbox::<CastleRightsBlackKingsideCheckbox>(checked);
+    }
+
+    fn get_castle_rights_b_q(&mut self) -> bool {
+        self.element_mut::<CastleRightsBlackQueensideCheckbox>().contains::<ui::Checked>()
+    }
+
+    fn set_castle_rights_b_q(&mut self, checked: bool) {
+        self.element_set_checkbox::<CastleRightsBlackQueensideCheckbox>(checked);
+    }
+
+    fn get_halfmove_clock(&mut self) -> String {
+        self.element_number_input_value::<HalfmoveClockNumberInput>()
+    }
+
+    fn type_halfmove_clock(&mut self, value: &str) {
+        self.element_type_number_input::<HalfmoveClockNumberInput>(value);
+    }
+
+    fn commit_halfmove_clock(&mut self, value: &str) {
+        self.element_commit_number_input::<HalfmoveClockNumberInput>(value);
+    }
+
+    fn focus_and_blur_halfmove_clock(&mut self) {
+        self.element_focus_and_blur_number_input::<HalfmoveClockNumberInput>();
+    }
+
+    fn get_fullmove_count(&mut self) -> String {
+        self.element_number_input_value::<FullmoveCountNumberInput>()
+    }
+
+    fn type_fullmove_count(&mut self, value: &str) {
+        self.element_type_number_input::<FullmoveCountNumberInput>(value);
+    }
+
+    fn commit_fullmove_count(&mut self, value: &str) {
+        self.element_commit_number_input::<FullmoveCountNumberInput>(value);
+    }
+
+    fn focus_and_blur_fullmove_count(&mut self) {
+        self.element_focus_and_blur_number_input::<FullmoveCountNumberInput>();
+    }
+
+    fn get_load_button_disabled(&mut self) -> bool {
+        self.element_mut::<LoadButton>().contains::<ui::InteractionDisabled>()
+    }
+
+    fn activate_load_button(&mut self) {
+        self.element_mut::<LoadButton>().trigger(|entity| Activate { entity });
+        self.update(1);
+    }
+
+    fn get_loaded_games(&self) -> &[(chess::Board, u8, u16)] {
+        &self.app.world().resource::<LoadedGames>().0
+    }
+}
+
+#[test]
+fn non_default_builder_matches_non_default_fen() {
+    assert_eq!(NON_DEFAULT_FEN, FenBuilder::non_default());
+}
+
+mod on_menu_enter {
+    use super::*;
+
+    #[test]
+    fn default_state() {
+        let test_bed = TestBed::new();
+
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+    }
+
+    #[test]
+    fn default_controls() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.assert_default_controls();
+    }
+
+    #[test]
+    fn resets_state() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
+
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+    }
+
+    #[test]
+    fn resets_fen_input() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
+
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        assert_eq!("", test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn resets_controls() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        assert!(test_bed.get_side_to_move_button_black());
+        assert!(test_bed.get_en_passant_checkbox());
+        assert!(!test_bed.get_castle_rights_w_k());
+        assert_eq!("5", test_bed.get_halfmove_clock());
+        assert_eq!("10", test_bed.get_fullmove_count());
+
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        test_bed.assert_default_controls();
+    }
+
+    #[test]
+    fn resets_invalid_fen() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_load_button_disabled());
+
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+        test_bed.assert_default_controls();
+    }
+
+    #[test]
+    fn resets_validation() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        assert!(!test_bed.get_fen_input_invalid());
+
+        // Back to only indicating on blur.
+        test_bed.type_fen_input_value("def");
+        assert!(!test_bed.get_fen_input_invalid());
+
+        test_bed.clear_focus();
+        assert!(test_bed.get_fen_input_invalid());
+    }
+}
+
+/// Test cases for one edit of every position control.
+///
+/// Each case holds:
+///
+/// 1. A label.
+/// 2. A closure that produces the expected FEN by applying an edit to the given FEN builder.
+/// 3. A closure that applies the edit.
+///
+/// A user can only make these edits while the controls show the non-default FEN.
+const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 7] = [
+    (
+        "side to move",
+        |f| f.side_to_move(chess::Color::White),
+        |t| t.select_side_to_move(chess::Color::White),
+    ),
+    ("en passant checkbox", |f| f.en_passant(None), |t| t.set_en_passant_checkbox(false)),
+    (
+        "en passant file",
+        |f| f.en_passant(Some(chess::File::B)),
+        |t| t.set_en_passant_file(chess::File::B),
+    ),
+    (
+        "castle rights kingside",
+        |f| f.castle_rights(chess::CastleRights::KingSide, chess::CastleRights::NoRights),
+        |t| t.set_castle_rights_w_k(true),
+    ),
+    (
+        "castle rights queenside",
+        |f| f.castle_rights(chess::CastleRights::QueenSide, chess::CastleRights::NoRights),
+        |t| t.set_castle_rights_w_q(true),
+    ),
+    ("halfmove clock", |f| f.halfmove_clock(50), |t| t.commit_halfmove_clock("50")),
+    ("fullmove count", |f| f.fullmove_count(100), |t| t.commit_fullmove_count("100")),
+];
+
+mod fen_input_commit {
+    use chess::File::*;
+
+    use super::*;
+
+    #[test]
+    fn commits_fen_on_blur() {
+        let mut test_bed = TestBed::new();
+
+        // Typing parses nothing.
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.update(2);
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+
+        test_bed.clear_focus();
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
+    }
+
+    #[test]
+    fn keeps_state_and_controls_while_typing() {
+        let mut test_bed = TestBed::new();
+
+        // Neither a valid FEN nor an invalid one is parsed before the blur.
+        let cases = [("valid FEN", NON_DEFAULT_FEN), ("invalid FEN", "abc")];
+
+        for (case, fen) in cases {
+            test_bed.type_fen_input_value(fen);
+            test_bed.update(2);
+
+            assert_eq!(fen, test_bed.get_fen_input_value(), "case: {case}");
+            assert_eq!(&FenInputMenuState::default(), test_bed.get_state(), "case: {case}");
+            assert!(!test_bed.get_fen_input_invalid(), "case: {case}");
+            test_bed.assert_position_controls(&FenBuilder::default(), case);
+            assert!(!test_bed.get_load_button_disabled(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_controls_on_blur() {
+        let mut test_bed = TestBed::new();
+
+        // The second FEN has a different castle right for each color, which tells the four castle
+        // rights checkboxes apart.
+        let cases = [
+            ("every control changed", FenBuilder::non_default()),
+            (
+                "one castle right per color",
+                FenBuilder::default()
+                    .en_passant(Some(B))
+                    .castle_rights(chess::CastleRights::KingSide, chess::CastleRights::QueenSide)
+                    .halfmove_clock(7)
+                    .fullmove_count(20),
+            ),
+        ];
+
+        for (case, expected) in cases {
+            test_bed.commit_fen_input_value(&expected.to_string());
+
+            test_bed.assert_position_controls(&expected, case);
+        }
+    }
+
+    #[test]
+    fn keeps_controls_on_invalid_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.assert_position_controls(&FenBuilder::non_default(), "valid blur");
+
+        test_bed.commit_fen_input_value("abc");
+
+        assert!(test_bed.get_fen_input_invalid());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::non_default(), "invalid blur");
+    }
+
+    #[test]
+    fn control_edit_commits_typed_fen_first() {
+        // Differs from the non-default FEN that the controls show, so an edit that does not build
+        // on the typed FEN produces a different result.
+        let typed = FenBuilder::non_default().halfmove_clock(7).fullmove_count(20);
+
+        for (control, change, act) in CONTROL_EDITS {
+            let expected_fen = change(typed.clone());
+
+            let mut test_bed = TestBed::new();
+            test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+            // Not blurred, so the state still holds the non-default FEN.
+            test_bed.type_fen_input_value(&typed.to_string());
+            assert_eq!(FenBuilder::non_default(), test_bed.get_state().fen(), "control: {control}");
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "control: {control}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "control: {control}");
+
+            // The blur that follows has nothing left to commit.
+            test_bed.clear_focus();
+
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "control: {control}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "control: {control}");
+        }
+    }
+
+    #[test]
+    fn discards_valid_edit_made_invalid_before_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        // The valid edit is replaced before a blur can commit it.
+        test_bed.type_fen_input_value(&FenBuilder::default().to_string());
+        test_bed.commit_fen_input_value("abc");
+
+        assert!(test_bed.get_fen_input_invalid());
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::non_default(), "blur of invalid edit");
+    }
+
+    #[test]
+    fn keeps_empty_input_on_blur_without_edit() {
+        let mut test_bed = TestBed::new();
+
+        let parse_count = test_bed.get_fen_parse_count();
+
+        // The fresh input.
+        test_bed.focus_and_blur_fen_input();
+
+        assert_eq!("", test_bed.get_fen_input_value());
+        assert!(!test_bed.get_fen_input_invalid());
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+        assert_eq!(parse_count, test_bed.get_fen_parse_count());
+
+        // The input that the menu emptied.
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.leave_fen_input_menu();
+        test_bed.enter_fen_input_menu();
+        let parse_count = test_bed.get_fen_parse_count();
+
+        test_bed.focus_and_blur_fen_input();
+
+        assert_eq!("", test_bed.get_fen_input_value());
+        assert!(!test_bed.get_fen_input_invalid());
+        assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
+        assert_eq!(parse_count, test_bed.get_fen_parse_count());
+    }
+
+    #[test]
+    fn ignores_unchanged_fen() {
+        let mut test_bed = TestBed::new();
+
+        let parse_count = test_bed.get_fen_parse_count();
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert_eq!(parse_count, test_bed.get_fen_parse_count());
+
+        test_bed.clear_focus();
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+
+        // The value is the same as the last commit, so a second blur does not parse it again.
+        test_bed.focus_and_blur_fen_input();
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+    }
+
+    #[test]
+    fn ignores_unchanged_invalid_fen() {
+        let mut test_bed = TestBed::new();
+
+        let parse_count = test_bed.get_fen_parse_count();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+
+        // The value is the same as the last commit, so a second blur does not parse it again.
+        test_bed.focus_and_blur_fen_input();
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_fen_input_invalid());
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+    }
+
+    #[test]
+    fn ignores_fen_set_by_controls() {
+        let mut test_bed = TestBed::new();
+
+        for (control, change, act) in CONTROL_EDITS {
+            let expected_fen = change(FenBuilder::non_default());
+
+            test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+            let parse_count = test_bed.get_fen_parse_count();
+
+            act(&mut test_bed);
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "control: {control}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "control: {control}");
+
+            // The control edit wrote the value, so a blur does not parse it.
+            test_bed.focus_and_blur_fen_input();
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "control: {control}");
+            assert_eq!(parse_count, test_bed.get_fen_parse_count(), "control: {control}");
+        }
+    }
+}
+
+mod fen_input_validation {
+    use chess::Color::*;
+
+    use super::*;
+
+    #[test]
+    fn indicates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+
+        // Neither parsed nor indicated while typing.
+        test_bed.type_fen_input_value("abc");
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_fen_input_invalid());
+
+        test_bed.clear_focus();
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_fen_input_invalid());
+    }
+
+    #[test]
+    fn indicates_valid_fen_after_invalid() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        // Indicated immediately, without a blur.
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_fen_input_invalid());
+    }
+
+    #[test]
+    fn indicates_invalid_fen_live_after_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+
+        // Indicated immediately, without a blur, until the next blur.
+        test_bed.type_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+    }
+
+    #[test]
+    fn stops_live_validation_after_valid_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+
+        // Back to only indicating on blur.
+        test_bed.type_fen_input_value("abc");
+        assert!(!test_bed.get_fen_input_invalid());
+
+        test_bed.clear_focus();
+        assert!(test_bed.get_fen_input_invalid());
+    }
+
+    #[test]
+    fn live_validation_only_updates_validity() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+
+        // A valid edit clears the border and enables the load button, and nothing else.
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_load_button_disabled());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::default(), "valid edit");
+
+        // An invalid edit sets them again.
+        test_bed.type_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+
+        // Its blur has nothing to commit, so the state and the controls stay as they were.
+        test_bed.clear_focus();
+        assert!(test_bed.get_fen_input_invalid());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::default(), "blur of invalid edit");
+    }
+
+    #[test]
+    fn live_validation_ignores_unchanged_value() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        let parse_count = test_bed.get_fen_parse_count();
+
+        // Nothing syncs `EditableTextGeneration` in the test bed, so the FEN text input reports a
+        // text edit every frame even though its value has not changed. That stands in for the
+        // cursor moves and selection changes that report one in the app.
+        test_bed.element_set_focus::<FenTextInput>();
+        test_bed.update(2);
+        assert_eq!(parse_count, test_bed.get_fen_parse_count());
+
+        // An edit that changes the value is parsed once.
+        test_bed.type_fen_input_value("def");
+        test_bed.update(3);
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+    }
+
+    #[test]
+    fn commits_live_edit_on_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        // Valid, but not in canonical form.
+        let typed = format!("  {NON_DEFAULT_FEN}  ");
+        test_bed.type_fen_input_value(&typed);
+        assert!(!test_bed.get_fen_input_invalid());
+        assert_eq!(typed, test_bed.get_fen_input_value());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+
+        test_bed.clear_focus();
+        assert!(!test_bed.get_fen_input_invalid());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
+        assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::non_default(), "blur of valid edit");
+    }
+
+    #[test]
+    fn returns_to_lazy_validation_after_control_edit() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.select_side_to_move(Black);
+        assert!(!test_bed.get_fen_input_invalid());
+
+        // Back to only indicating on blur.
+        test_bed.type_fen_input_value("abc");
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_fen_input_invalid());
+
+        test_bed.clear_focus();
+        assert!(test_bed.get_fen_input_invalid());
+    }
+}
+
+mod fen_input_parsing {
+    use chess::File::*;
+
+    use super::*;
+
+    /// Return the default FEN without its move counts.
+    fn default_position() -> String {
+        let fen = FenBuilder::default().to_string();
+        fen.strip_suffix(" 0 1").unwrap().to_string()
+    }
+
+    /// Return the default FEN with the given move counts, which do not have to fit their backing
+    /// types.
+    fn default_fen_with_counts(halfmove: u64, fullmove: u64) -> String {
+        format!("{} {halfmove} {fullmove}", default_position())
+    }
+
+    /// Typed halfmove and fullmove counts, then the counts they are capped at.
+    const CAPPED_COUNTS: [(u64, u64, u8, u16); 2] = [(256, 1, u8::MAX, 1), (0, 65536, 0, u16::MAX)];
+
+    #[test]
+    fn rewrites_whitespace_only_fen_as_default() {
+        let mut test_bed = TestBed::new();
+
+        // Typed into the fresh input.
+        test_bed.commit_fen_input_value(" ");
+
+        assert_eq!(FenBuilder::default(), test_bed.get_fen_input_value());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        assert!(!test_bed.get_fen_input_invalid());
+
+        // Typed over a FEN.
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.commit_fen_input_value("   ");
+
+        assert_eq!(FenBuilder::default(), test_bed.get_fen_input_value());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        assert!(!test_bed.get_fen_input_invalid());
+        test_bed.assert_position_controls(&FenBuilder::default(), "typed over a FEN");
+    }
+
+    #[test]
+    fn rewrites_emptied_fen_as_default() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        test_bed.commit_fen_input_value("");
+
+        assert_eq!(FenBuilder::default(), test_bed.get_fen_input_value());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        assert!(!test_bed.get_fen_input_invalid());
+        test_bed.assert_position_controls(&FenBuilder::default(), "emptied FEN");
+    }
+
+    #[test]
+    fn caps_move_counts() {
+        let mut test_bed = TestBed::new();
+
+        for (halfmove, fullmove, expected_halfmove, expected_fullmove) in CAPPED_COUNTS {
+            test_bed.commit_fen_input_value(&default_fen_with_counts(halfmove, fullmove));
+
+            assert_eq!(
+                expected_halfmove,
+                test_bed.get_state().halfmove_clock(),
+                "counts: {halfmove} {fullmove}"
+            );
+            assert_eq!(
+                expected_fullmove,
+                test_bed.get_state().fullmove_count(),
+                "counts: {halfmove} {fullmove}"
+            );
+            assert_eq!(
+                expected_halfmove.to_string(),
+                test_bed.get_halfmove_clock(),
+                "counts: {halfmove} {fullmove}"
+            );
+            assert_eq!(
+                expected_fullmove.to_string(),
+                test_bed.get_fullmove_count(),
+                "counts: {halfmove} {fullmove}"
+            );
+        }
+    }
+
+    #[test]
+    fn defaults_missing_move_counts() {
+        let mut test_bed = TestBed::new();
+
+        // What follows the position in the FEN, then the halfmove clock and the fullmove count that
+        // the FEN produces.
+        let cases: [(&str, u8, u16); 2] = [("", 0, 1), (" 7", 7, 1)];
+
+        for (counts, expected_halfmove, expected_fullmove) in cases {
+            let expected_fen = FenBuilder::default()
+                .halfmove_clock(expected_halfmove)
+                .fullmove_count(expected_fullmove);
+
+            test_bed.commit_fen_input_value(&default_fen_with_counts(50, 30));
+            assert_eq!(50, test_bed.get_state().halfmove_clock(), "counts: {counts:?}");
+            assert_eq!(30, test_bed.get_state().fullmove_count(), "counts: {counts:?}");
+            assert_eq!("50", test_bed.get_halfmove_clock(), "counts: {counts:?}");
+            assert_eq!("30", test_bed.get_fullmove_count(), "counts: {counts:?}");
+
+            test_bed.commit_fen_input_value(&format!("{}{counts}", default_position()));
+
+            assert!(!test_bed.get_fen_input_invalid(), "counts: {counts:?}");
+            assert_eq!(
+                expected_halfmove,
+                test_bed.get_state().halfmove_clock(),
+                "counts: {counts:?}"
+            );
+            assert_eq!(
+                expected_fullmove,
+                test_bed.get_state().fullmove_count(),
+                "counts: {counts:?}"
+            );
+            assert_eq!(
+                expected_halfmove.to_string(),
+                test_bed.get_halfmove_clock(),
+                "counts: {counts:?}"
+            );
+            assert_eq!(
+                expected_fullmove.to_string(),
+                test_bed.get_fullmove_count(),
+                "counts: {counts:?}"
+            );
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "counts: {counts:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_unparseable_move_counts() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(&default_fen_with_counts(50, 30));
+
+        // What follows the position in the FEN: a halfmove clock that is not a number, then a
+        // negative fullmove count.
+        let cases = [" abc 31", " 51 -5"];
+
+        for counts in cases {
+            let typed = format!("{}{counts}", default_position());
+
+            test_bed.commit_fen_input_value(&typed);
+
+            assert!(test_bed.get_fen_input_invalid(), "counts: {counts:?}");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "counts: {counts:?}");
+            assert_eq!(50, test_bed.get_state().halfmove_clock(), "counts: {counts:?}");
+            assert_eq!(30, test_bed.get_state().fullmove_count(), "counts: {counts:?}");
+            assert_eq!("50", test_bed.get_halfmove_clock(), "counts: {counts:?}");
+            assert_eq!("30", test_bed.get_fullmove_count(), "counts: {counts:?}");
+            assert_eq!(typed, test_bed.get_fen_input_value(), "counts: {counts:?}");
+        }
+    }
+
+    #[test]
+    fn rewrites_capped_fen_on_blur() {
+        let mut test_bed = TestBed::new();
+
+        for (halfmove, fullmove, expected_halfmove, expected_fullmove) in CAPPED_COUNTS {
+            let typed = default_fen_with_counts(halfmove, fullmove);
+            let expected_fen = FenBuilder::default()
+                .halfmove_clock(expected_halfmove)
+                .fullmove_count(expected_fullmove);
+
+            // Left as typed while the input has focus.
+            test_bed.type_fen_input_value(&typed);
+            test_bed.update(2);
+            assert_eq!(typed, test_bed.get_fen_input_value(), "counts: {halfmove} {fullmove}");
+
+            test_bed.clear_focus();
+            assert_eq!(
+                expected_fen,
+                test_bed.get_fen_input_value(),
+                "counts: {halfmove} {fullmove}"
+            );
+        }
+    }
+
+    #[test]
+    fn rewrites_capped_fen_on_blur_when_state_is_unchanged() {
+        let mut test_bed = TestBed::new();
+
+        let expected_fen = FenBuilder::default().halfmove_clock(u8::MAX).fullmove_count(u16::MAX);
+
+        test_bed.commit_fen_input_value(&expected_fen.to_string());
+        let state_before = test_bed.get_state().clone();
+        let parse_count = test_bed.get_fen_parse_count();
+
+        // The value differs from the last commit, so it is parsed even though it produces the
+        // position that the state already holds.
+        let typed = default_fen_with_counts(256, 65536);
+        test_bed.type_fen_input_value(&typed);
+        assert_eq!(typed, test_bed.get_fen_input_value());
+        assert_eq!(parse_count, test_bed.get_fen_parse_count());
+
+        test_bed.clear_focus();
+        assert_eq!(expected_fen, test_bed.get_fen_input_value());
+        assert_eq!(&state_before, test_bed.get_state());
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+    }
+
+    #[test]
+    fn rewrites_valid_fen_on_blur() {
+        let mut test_bed = TestBed::new();
+
+        // A valid FEN that is not in canonical form, then its canonical form.
+        let cases = [
+            // Padding.
+            (
+                "  rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - - 5 10  ",
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - - 5 10",
+            ),
+            // Castle rights out of order.
+            (
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w qkQK - 5 10",
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 5 10",
+            ),
+        ];
+
+        for (typed, expected_fen) in cases {
+            // Left as typed while the input has focus.
+            test_bed.type_fen_input_value(typed);
+            assert_eq!(typed, test_bed.get_fen_input_value(), "FEN: {typed:?}");
+
+            test_bed.clear_focus();
+            assert!(!test_bed.get_fen_input_invalid(), "FEN: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "FEN: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "FEN: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_fen_that_cannot_become_board() {
+        let mut test_bed = TestBed::new();
+
+        // FENs that the `chess` crate parses, with positions that cannot become a board.
+        let cases = [
+            ("no kings", "8/8/8/8/8/8/8/8 w - - 0 1"),
+            ("castle right without its rook", CASTLE_RIGHT_WITHOUT_ROOK_FEN),
+        ];
+
+        for (case, typed) in cases {
+            test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+            assert!(!test_bed.get_fen_input_invalid(), "case: {case}");
+
+            test_bed.commit_fen_input_value(typed);
+
+            assert_eq!(typed, test_bed.get_fen_input_value(), "case: {case}");
+            assert!(test_bed.get_fen_input_invalid(), "case: {case}");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "case: {case}");
+            assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen(), "case: {case}");
+            test_bed.assert_position_controls(&FenBuilder::non_default(), case);
+            assert!(test_bed.get_load_button_disabled(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn keeps_fen_with_uncapturable_en_passant_valid() {
+        let mut test_bed = TestBed::new();
+
+        // The default position has no pawn that could be captured en passant.
+        let fen = FenBuilder::default().en_passant(Some(E));
+
+        test_bed.commit_fen_input_value(&fen.to_string());
+
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert_eq!(Some(E), test_bed.get_state().en_passant_file());
+        assert_eq!(fen, test_bed.get_fen_input_value());
+        assert!(test_bed.get_en_passant_checkbox());
+        assert!(!test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn keeps_invalid_fen_as_typed() {
+        let mut test_bed = TestBed::new();
+
+        let cases = [
+            "abc",
+            // Invalid, with move counts over their max that must not be rewritten.
+            "abc def ghi jkl 300 70000",
+        ];
+
+        for typed in cases {
+            test_bed.type_fen_input_value(typed);
+            assert_eq!(typed, test_bed.get_fen_input_value(), "FEN: {typed:?}");
+
+            test_bed.clear_focus();
+            assert!(test_bed.get_fen_input_invalid(), "FEN: {typed:?}");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "FEN: {typed:?}");
+            assert_eq!(typed, test_bed.get_fen_input_value(), "FEN: {typed:?}");
+        }
+    }
+}
+
+mod fen_input_border {
+    use super::*;
+
+    #[test]
+    fn clear_by_default() {
+        let mut test_bed = TestBed::new();
+
+        assert!(!test_bed.get_fen_input_invalid());
+        test_bed.assert_fen_input_border(&NONE);
+    }
+
+    #[test]
+    fn red_after_invalid_commit() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.assert_fen_input_border(&RED);
+    }
+
+    #[test]
+    fn clear_after_valid_commit() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+
+        test_bed.assert_fen_input_border(&NONE);
+    }
+}
+
+mod side_to_move {
+    use chess::{ALL_COLORS, Color::*};
+
+    use super::*;
+
+    #[test]
+    fn updates_state_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for color in ALL_COLORS {
+            let expected_fen = FenBuilder::non_default().side_to_move(color);
+
+            test_bed.select_side_to_move(color);
+
+            assert_eq!(color, test_bed.get_state().side_to_move(), "color: {color:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "color: {color:?}");
+        }
+    }
+
+    #[test]
+    fn updates_fen_input_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for color in ALL_COLORS {
+            let expected_fen = FenBuilder::non_default().side_to_move(color);
+
+            test_bed.select_side_to_move(color);
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "color: {color:?}");
+        }
+    }
+
+    #[test]
+    fn updates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for color in ALL_COLORS {
+            let expected_fen = FenBuilder::non_default().side_to_move(color);
+
+            test_bed.commit_fen_input_value("abc");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "color: {color:?}");
+            assert!(test_bed.get_fen_input_invalid(), "color: {color:?}");
+
+            test_bed.select_side_to_move(color);
+
+            assert_eq!(color, test_bed.get_state().side_to_move(), "color: {color:?}");
+            assert!(test_bed.get_state().is_checked_fen_valid(), "color: {color:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "color: {color:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "color: {color:?}");
+            assert!(!test_bed.get_fen_input_invalid(), "color: {color:?}");
+        }
+    }
+
+    #[test]
+    fn indicates_side_to_move_that_leaves_check() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(WHITE_IN_CHECK_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_load_button_disabled());
+
+        // The edit applies, but the position cannot become a board.
+        test_bed.select_side_to_move(Black);
+
+        let expected_fen = "4k3/8/8/8/4r3/8/8/4K3 b - - 0 1";
+        assert_eq!(Black, test_bed.get_state().side_to_move());
+        assert_eq!(expected_fen, test_bed.get_state().fen());
+        assert_eq!(expected_fen, test_bed.get_fen_input_value());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+
+        test_bed.select_side_to_move(White);
+
+        assert_eq!(WHITE_IN_CHECK_FEN, test_bed.get_state().fen());
+        assert_eq!(WHITE_IN_CHECK_FEN, test_bed.get_fen_input_value());
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_load_button_disabled());
+    }
+}
+
+mod en_passant {
+    use bevy::prelude::Visibility::*;
+    use chess::File::*;
+
+    use super::*;
+
+    /// Test cases for editing the en passant control.
+    ///
+    /// Each case holds:
+    ///
+    /// 1. A label.
+    /// 2. The expected en passant file in the state after the edit.
+    /// 3. The expected visibility of the file menu button and label after the edit.
+    /// 4. The expected text of the file label after the edit.
+    /// 5. A closure that applies the edit.
+    ///
+    /// The non-default FEN has en passant on file E, so the edits start with the file menu, which
+    /// is showing, and uncheck the checkbox before they check it.
+    const CASES: [(&str, Option<chess::File>, Visibility, &str, fn(&mut TestBed)); 4] = [
+        ("file B", Some(B), Visible, "B", |t| t.set_en_passant_file(B)),
+        ("file H", Some(H), Visible, "H", |t| t.set_en_passant_file(H)),
+        ("uncheck", None, Hidden, "", |t| t.set_en_passant_checkbox(false)),
+        ("check", Some(A), Visible, "A", |t| t.set_en_passant_checkbox(true)),
+    ];
+
+    #[test]
+    fn updates_state_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_file, _, _, act) in CASES {
+            let expected_fen = FenBuilder::non_default().en_passant(expected_file);
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_file, test_bed.get_state().en_passant_file(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_file_menu_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, _, expected_vis, _, act) in CASES {
+            act(&mut test_bed);
+
+            assert_eq!(expected_vis, test_bed.get_en_passant_file_menu_vis(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_file_label_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, _, expected_vis, expected_label, act) in CASES {
+            act(&mut test_bed);
+
+            assert_eq!(expected_vis, test_bed.get_en_passant_file_label_vis(), "case: {case}");
+            if expected_vis == Visible {
+                assert_eq!(expected_label, test_bed.get_en_passant_file_label(), "case: {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn updates_fen_input_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_file, _, _, act) in CASES {
+            let expected_fen = FenBuilder::non_default().en_passant(expected_file);
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_file, _, _, act) in CASES {
+            let expected_fen = FenBuilder::non_default().en_passant(expected_file);
+
+            test_bed.commit_fen_input_value("abc");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "case: {case}");
+            assert!(test_bed.get_fen_input_invalid(), "case: {case}");
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_file, test_bed.get_state().en_passant_file(), "case: {case}");
+            assert!(test_bed.get_state().is_checked_fen_valid(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+            assert!(!test_bed.get_fen_input_invalid(), "case: {case}");
+        }
+    }
+}
+
+mod castle_rights {
+    use chess::CastleRights::{self, *};
+
+    use super::*;
+
+    /// Test cases for editing the castle rights checkboxes.
+    ///
+    /// Each case holds:
+    ///
+    /// 1. A label.
+    /// 2. The expected White castle rights in the state after the edit.
+    /// 3. The expected Black castle rights in the state after the edit.
+    /// 4. A closure that applies the edit.
+    ///
+    /// The non-default FEN has no castle rights, so the edits add all four and then remove them.
+    const CASES: [(&str, CastleRights, CastleRights, fn(&mut TestBed)); 8] = [
+        ("white kingside on", KingSide, NoRights, |t| t.set_castle_rights_w_k(true)),
+        ("white queenside on", Both, NoRights, |t| t.set_castle_rights_w_q(true)),
+        ("black kingside on", Both, KingSide, |t| t.set_castle_rights_b_k(true)),
+        ("black queenside on", Both, Both, |t| t.set_castle_rights_b_q(true)),
+        ("white kingside off", QueenSide, Both, |t| t.set_castle_rights_w_k(false)),
+        ("white queenside off", NoRights, Both, |t| t.set_castle_rights_w_q(false)),
+        ("black kingside off", NoRights, QueenSide, |t| t.set_castle_rights_b_k(false)),
+        ("black queenside off", NoRights, NoRights, |t| t.set_castle_rights_b_q(false)),
+    ];
+
+    #[test]
+    fn updates_state_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_white, expected_black, act) in CASES {
+            let expected_fen =
+                FenBuilder::non_default().castle_rights(expected_white, expected_black);
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_white, test_bed.get_state().castle_rights_white(), "case: {case}");
+            assert_eq!(expected_black, test_bed.get_state().castle_rights_black(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_fen_input_on_interaction() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_white, expected_black, act) in CASES {
+            let expected_fen =
+                FenBuilder::non_default().castle_rights(expected_white, expected_black);
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn updates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for (case, expected_white, expected_black, act) in CASES {
+            let expected_fen =
+                FenBuilder::non_default().castle_rights(expected_white, expected_black);
+
+            test_bed.commit_fen_input_value("abc");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "case: {case}");
+            assert!(test_bed.get_fen_input_invalid(), "case: {case}");
+
+            act(&mut test_bed);
+
+            assert_eq!(expected_white, test_bed.get_state().castle_rights_white(), "case: {case}");
+            assert_eq!(expected_black, test_bed.get_state().castle_rights_black(), "case: {case}");
+            assert!(test_bed.get_state().is_checked_fen_valid(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+            assert!(!test_bed.get_fen_input_invalid(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn indicates_castle_right_without_rook() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NO_H1_ROOK_FEN);
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_castle_rights_w_k());
+        assert!(!test_bed.get_load_button_disabled());
+
+        // The edit applies, but the position cannot become a board.
+        test_bed.set_castle_rights_w_k(true);
+
+        assert_eq!(Both, test_bed.get_state().castle_rights_white());
+        assert_eq!(CASTLE_RIGHT_WITHOUT_ROOK_FEN, test_bed.get_state().fen());
+        assert_eq!(CASTLE_RIGHT_WITHOUT_ROOK_FEN, test_bed.get_fen_input_value());
+        assert!(test_bed.get_castle_rights_w_k());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+
+        test_bed.set_castle_rights_w_k(false);
+
+        assert_eq!(QueenSide, test_bed.get_state().castle_rights_white());
+        assert_eq!(NO_H1_ROOK_FEN, test_bed.get_state().fen());
+        assert_eq!(NO_H1_ROOK_FEN, test_bed.get_fen_input_value());
+        assert!(!test_bed.get_castle_rights_w_k());
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn validates_live_after_castle_right_without_rook() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value(NO_H1_ROOK_FEN);
+        test_bed.set_castle_rights_w_k(true);
+        assert!(test_bed.get_fen_input_invalid());
+
+        // A blur without an edit has nothing to commit, so the input stays marked.
+        test_bed.focus_and_blur_fen_input();
+        assert!(test_bed.get_fen_input_invalid());
+
+        // Marked the same way as after an invalid commit, so an edit is indicated without a blur.
+        test_bed.type_fen_input_value(&FenBuilder::default().to_string());
+        assert!(!test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_load_button_disabled());
+
+        test_bed.type_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+    }
+}
+
+mod halfmove_clock {
+    use chess::Color::*;
+
+    use super::*;
+
+    const HALFMOVES: [u8; 4] = [1, 50, u8::MAX, 0];
+
+    #[test]
+    fn updates_state_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in HALFMOVES {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.type_halfmove_clock(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().halfmove_clock(), "halfmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "halfmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn updates_fen_input_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in HALFMOVES {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.type_halfmove_clock(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "halfmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn updates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in HALFMOVES {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.commit_fen_input_value("abc");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "halfmove: {expected:?}");
+            assert!(test_bed.get_fen_input_invalid(), "halfmove: {expected:?}");
+
+            test_bed.type_halfmove_clock(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().halfmove_clock(), "halfmove: {expected:?}");
+            assert!(test_bed.get_state().is_checked_fen_valid(), "halfmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "halfmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "halfmove: {expected:?}");
+            assert!(!test_bed.get_fen_input_invalid(), "halfmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_state_while_typing() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let fen_input_before = test_bed.get_fen_input_value();
+
+        // Neither the typed value nor a key other than Enter finishes the edit.
+        test_bed.type_halfmove_clock("50");
+        test_bed.press_key(KeyCode::ShiftLeft, Key::Shift);
+
+        assert_eq!(5, test_bed.get_state().halfmove_clock());
+        assert_eq!(FenBuilder::non_default(), test_bed.get_state().fen());
+        assert_eq!("50", test_bed.get_halfmove_clock());
+        assert_eq!(fen_input_before, test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn updates_state_on_blur() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in HALFMOVES {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.commit_halfmove_clock(&expected.to_string());
+
+            assert_eq!(expected, test_bed.get_state().halfmove_clock(), "halfmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "halfmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn caps_at_max() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().halfmove_clock(u8::MAX);
+
+        let typed_values = [
+            u8::MAX.to_string(),
+            i32::MAX.to_string(),
+            "99999999999".to_string(),
+            i64::MAX.to_string(),
+            // The largest value that the menu parses.
+            u64::MAX.to_string(),
+        ];
+
+        for typed in typed_values {
+            // Start below the max so that every value has to be capped again.
+            test_bed.commit_halfmove_clock("7");
+            assert_eq!(7, test_bed.get_state().halfmove_clock(), "typed: {typed:?}");
+
+            test_bed.commit_halfmove_clock(&typed);
+
+            assert_eq!(u8::MAX, test_bed.get_state().halfmove_clock(), "typed: {typed:?}");
+            assert_eq!(u8::MAX.to_string(), test_bed.get_halfmove_clock(), "typed: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "typed: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn defaults_negative_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        test_bed.commit_halfmove_clock("7");
+        assert_eq!(7, test_bed.get_state().halfmove_clock());
+
+        test_bed.commit_halfmove_clock("-1");
+
+        assert_eq!(0, test_bed.get_state().halfmove_clock());
+        assert_eq!("0", test_bed.get_halfmove_clock());
+        assert_eq!(FenBuilder::non_default().halfmove_clock(0), test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn defaults_invalid_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().halfmove_clock(0);
+
+        // The last one does not fit a `u64`.
+        for typed in ["", "-", "1e3", "99999999999999999999"] {
+            test_bed.commit_halfmove_clock("7");
+            assert_eq!(7, test_bed.get_state().halfmove_clock(), "typed: {typed:?}");
+
+            test_bed.commit_halfmove_clock(typed);
+
+            assert_eq!(0, test_bed.get_state().halfmove_clock(), "typed: {typed:?}");
+            assert_eq!("0", test_bed.get_halfmove_clock(), "typed: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "typed: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn normalizes_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().halfmove_clock(7);
+
+        test_bed.commit_halfmove_clock("007");
+
+        assert_eq!(7, test_bed.get_state().halfmove_clock());
+        assert_eq!("7", test_bed.get_halfmove_clock());
+        assert_eq!(expected_fen, test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn rewrites_value_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        // The count before the edit, the typed value, then the count that Enter produces.
+        let cases: [(&str, u8, &str, u8); 7] = [
+            ("over the max at the max", u8::MAX, "999", u8::MAX),
+            ("leading zeros", 7, "007", 7),
+            ("empty", 7, "", 0),
+            ("negative", 7, "-1", 0),
+            ("not a number", 7, "1e3", 0),
+            ("over i64::MAX", 7, "18446744073709551615", u8::MAX),
+            ("over u64::MAX", 7, "99999999999999999999", 0),
+        ];
+
+        for (case, start, typed, expected) in cases {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.commit_halfmove_clock(&start.to_string());
+            assert_eq!(start, test_bed.get_state().halfmove_clock(), "case: {case}");
+
+            test_bed.type_halfmove_clock(typed);
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().halfmove_clock(), "case: {case}");
+            assert_eq!(expected.to_string(), test_bed.get_halfmove_clock(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn ignores_unchanged_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+        let state_before = test_bed.get_state().clone();
+
+        test_bed.focus_and_blur_halfmove_clock();
+
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert_eq!(&state_before, test_bed.get_state());
+    }
+
+    #[test]
+    fn keeps_invalid_marker_while_position_cannot_become_board() {
+        let mut test_bed = TestBed::new();
+
+        // White is in check, so Black to move produces a position that cannot become a board.
+        test_bed.commit_fen_input_value(WHITE_IN_CHECK_FEN);
+        test_bed.select_side_to_move(Black);
+        assert!(test_bed.get_fen_input_invalid());
+
+        test_bed.type_halfmove_clock("50");
+        test_bed.press_enter();
+
+        let expected_fen = "4k3/8/8/8/4r3/8/8/4K3 b - - 50 1";
+        assert_eq!(50, test_bed.get_state().halfmove_clock());
+        assert_eq!(expected_fen, test_bed.get_state().fen());
+        assert_eq!(expected_fen, test_bed.get_fen_input_value());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+    }
+}
+
+mod fullmove_count {
+    use super::*;
+
+    const FULLMOVES: [u16; 4] = [2, 100, u16::MAX, 1];
+
+    #[test]
+    fn updates_state_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in FULLMOVES {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.type_fullmove_count(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().fullmove_count(), "fullmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "fullmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn updates_fen_input_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in FULLMOVES {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.type_fullmove_count(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "fullmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn updates_invalid_fen() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in FULLMOVES {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.commit_fen_input_value("abc");
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "fullmove: {expected:?}");
+            assert!(test_bed.get_fen_input_invalid(), "fullmove: {expected:?}");
+
+            test_bed.type_fullmove_count(&expected.to_string());
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().fullmove_count(), "fullmove: {expected:?}");
+            assert!(test_bed.get_state().is_checked_fen_valid(), "fullmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_state().fen(), "fullmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "fullmove: {expected:?}");
+            assert!(!test_bed.get_fen_input_invalid(), "fullmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_state_while_typing() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let fen_input_before = test_bed.get_fen_input_value();
+
+        // Neither the typed value nor a key other than Enter finishes the edit.
+        test_bed.type_fullmove_count("100");
+        test_bed.press_key(KeyCode::ShiftLeft, Key::Shift);
+
+        assert_eq!(10, test_bed.get_state().fullmove_count());
+        assert_eq!(FenBuilder::non_default(), test_bed.get_state().fen());
+        assert_eq!("100", test_bed.get_fullmove_count());
+        assert_eq!(fen_input_before, test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn updates_state_on_blur() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in FULLMOVES {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.commit_fullmove_count(&expected.to_string());
+
+            assert_eq!(expected, test_bed.get_state().fullmove_count(), "fullmove: {expected:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "fullmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn caps_at_max() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().fullmove_count(u16::MAX);
+
+        let typed_values = [
+            u16::MAX.to_string(),
+            i32::MAX.to_string(),
+            "99999999999".to_string(),
+            i64::MAX.to_string(),
+            // The largest value that the menu parses.
+            u64::MAX.to_string(),
+        ];
+
+        for typed in typed_values {
+            // Start below the max so that every value has to be capped again.
+            test_bed.commit_fullmove_count("7");
+            assert_eq!(7, test_bed.get_state().fullmove_count(), "typed: {typed:?}");
+
+            test_bed.commit_fullmove_count(&typed);
+
+            assert_eq!(u16::MAX, test_bed.get_state().fullmove_count(), "typed: {typed:?}");
+            assert_eq!(u16::MAX.to_string(), test_bed.get_fullmove_count(), "typed: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "typed: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn defaults_negative_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        test_bed.commit_fullmove_count("7");
+        assert_eq!(7, test_bed.get_state().fullmove_count());
+
+        test_bed.commit_fullmove_count("-1");
+
+        assert_eq!(1, test_bed.get_state().fullmove_count());
+        assert_eq!("1", test_bed.get_fullmove_count());
+        assert_eq!(FenBuilder::non_default().fullmove_count(1), test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn defaults_invalid_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().fullmove_count(1);
+
+        // The last one does not fit a `u64`.
+        for typed in ["", "-", "1e3", "99999999999999999999"] {
+            test_bed.commit_fullmove_count("7");
+            assert_eq!(7, test_bed.get_state().fullmove_count(), "typed: {typed:?}");
+
+            test_bed.commit_fullmove_count(typed);
+
+            assert_eq!(1, test_bed.get_state().fullmove_count(), "typed: {typed:?}");
+            assert_eq!("1", test_bed.get_fullmove_count(), "typed: {typed:?}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "typed: {typed:?}");
+        }
+    }
+
+    #[test]
+    fn normalizes_value() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        let expected_fen = FenBuilder::non_default().fullmove_count(7);
+
+        test_bed.commit_fullmove_count("007");
+
+        assert_eq!(7, test_bed.get_state().fullmove_count());
+        assert_eq!("7", test_bed.get_fullmove_count());
+        assert_eq!(expected_fen, test_bed.get_fen_input_value());
+    }
+
+    #[test]
+    fn rewrites_value_on_enter_key() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        // The count before the edit, the typed value, then the count that Enter produces.
+        let cases: [(&str, u16, &str, u16); 7] = [
+            ("over the max at the max", u16::MAX, "99999", u16::MAX),
+            ("leading zeros", 7, "007", 7),
+            ("empty", 7, "", 1),
+            ("negative", 7, "-1", 1),
+            ("not a number", 7, "1e3", 1),
+            ("over i64::MAX", 7, "18446744073709551615", u16::MAX),
+            ("over u64::MAX", 7, "99999999999999999999", 1),
+        ];
+
+        for (case, start, typed, expected) in cases {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.commit_fullmove_count(&start.to_string());
+            assert_eq!(start, test_bed.get_state().fullmove_count(), "case: {case}");
+
+            test_bed.type_fullmove_count(typed);
+            test_bed.press_enter();
+
+            assert_eq!(expected, test_bed.get_state().fullmove_count(), "case: {case}");
+            assert_eq!(expected.to_string(), test_bed.get_fullmove_count(), "case: {case}");
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn ignores_unchanged_blur() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+        assert!(test_bed.get_fen_input_invalid());
+        let state_before = test_bed.get_state().clone();
+
+        test_bed.focus_and_blur_fullmove_count();
+
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert_eq!(&state_before, test_bed.get_state());
+    }
+}
+
+mod load_button {
+    use super::*;
+
+    #[test]
+    fn disabled_on_invalid_fen() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn stays_enabled_while_typing_invalid_fen() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.type_fen_input_value("abc");
+        test_bed.update(2);
+
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn enabled_on_valid_fen() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert!(test_bed.get_load_button_disabled());
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        assert!(test_bed.get_state().is_checked_fen_valid());
+        assert!(!test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn enabled_on_interaction() {
+        let mut test_bed = TestBed::new();
+
+        for (control, _, act) in CONTROL_EDITS {
+            test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+            test_bed.commit_fen_input_value("abc");
+
+            assert!(!test_bed.get_state().is_checked_fen_valid(), "control: {control}");
+            assert!(test_bed.get_load_button_disabled(), "control: {control}");
+
+            act(&mut test_bed);
+
+            assert!(test_bed.get_state().is_checked_fen_valid(), "control: {control}");
+            assert!(!test_bed.get_load_button_disabled(), "control: {control}");
+        }
+    }
+
+    #[test]
+    fn loads_default_position_from_empty_fen_input() {
+        let mut test_bed = TestBed::new();
+        assert_eq!("", test_bed.get_fen_input_value());
+        assert!(!test_bed.get_load_button_disabled());
+
+        test_bed.activate_load_button();
+
+        assert_eq!([(chess::Board::default(), 0, 1)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn loads_committed_fen() {
+        let mut test_bed = TestBed::new();
+
+        let expected_board = chess::Board::from_str(NON_DEFAULT_FEN).unwrap();
+
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.activate_load_button();
+
+        assert_eq!([(expected_board, 5, 10)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn loads_typed_fen_without_blur() {
+        let mut test_bed = TestBed::new();
+
+        // Not in canonical form, and with pieces that only the value holds.
+        let typed = "  r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w qkQK - 300 4  ";
+        let expected_board = chess::Board::from_str(typed.trim()).unwrap();
+
+        test_bed.type_fen_input_value(typed);
+        test_bed.activate_load_button();
+
+        assert_eq!([(expected_board, u8::MAX, 4)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn rejects_invalid_typed_fen() {
+        let mut test_bed = TestBed::new();
+
+        // The button is still enabled because the value has not been parsed.
+        test_bed.type_fen_input_value("abc");
+        assert!(!test_bed.get_load_button_disabled());
+
+        test_bed.activate_load_button();
+
+        assert!(test_bed.get_loaded_games().is_empty());
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn rejects_invalid_fen_restored_after_valid_live_edit() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.commit_fen_input_value("abc");
+
+        // A valid live edit enables the button.
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        assert!(!test_bed.get_load_button_disabled());
+
+        // The value returns to the invalid one that was committed, and the button is activated
+        // before that value is checked again.
+        test_bed.set_fen_input_value("abc");
+        test_bed.activate_load_button();
+
+        assert!(test_bed.get_loaded_games().is_empty());
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+    }
+
+    #[test]
+    fn commits_typed_fen_once() {
+        let mut test_bed = TestBed::new();
+
+        let parse_count = test_bed.get_fen_parse_count();
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.activate_load_button();
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+
+        // The load button committed the value, so the blur does not parse it again.
+        test_bed.clear_focus();
+        assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
+        assert_eq!(1, test_bed.get_loaded_games().len());
+    }
+}

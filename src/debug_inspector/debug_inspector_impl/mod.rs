@@ -1,5 +1,5 @@
 use bevy::{app::prelude::*, ecs::prelude::*, prelude::Deref};
-use bevy_egui::{EguiContext, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy_egui::{EguiContext, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use bevy_inspector_egui::DefaultInspectorConfigPlugin;
 
 use crate::utils::NoopExts;
@@ -16,6 +16,7 @@ mod state;
 impl Plugin for DebugInspectorPlugin {
     fn build(&self, app: &mut App) {
         app.noop()
+            .add_plugins(EguiPlugin::default())
             .add_plugins(DefaultInspectorConfigPlugin)
             .init_resource::<InspectorState>()
             .init_resource::<DebugInspectorIsUsingMouse>()
