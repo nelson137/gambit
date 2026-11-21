@@ -20,8 +20,24 @@ impl Plugin for GameMenuUiPlugin {
             .add_plugins(MainMenuPlugin)
             .add_plugins(FenInputMenuPlugin)
             .insert_resource(feathers::theme::UiTheme(create_theme()))
+            .add_systems(Startup, load_menu_fonts)
             .noop();
     }
+}
+
+/// Keep the UI kit's font that the menus use loaded while no menu exists.
+///
+/// A menu is spawned when its menu state is entered. A font that is only loaded then takes at least
+/// a frame to arrive, and the menu's text is missing until it does.
+#[derive(Resource)]
+struct MenuFonts {
+    _feathers_regular: Handle<Font>,
+}
+
+/// Load the UI kit's font and hold it in `MenuFonts`. Run at `Startup`.
+fn load_menu_fonts(asset_server: Res<AssetServer>, mut commands: Commands) {
+    let _feathers_regular = asset_server.load(feathers::constants::fonts::REGULAR);
+    commands.insert_resource(MenuFonts { _feathers_regular });
 }
 
 fn create_theme() -> feathers::theme::ThemeProps {
@@ -220,6 +236,69 @@ pub mod test {
                 .init_state::<MenuState>()
                 .add_systems(PreStartup, |mut s: ResMut<NextState<_>>| s.set(MenuState::Game))
                 .noop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{thread, time::Duration};
+
+    use bevy::text::FontSource;
+
+    use super::*;
+
+    #[test]
+    fn ui_kit_fonts_are_loaded_when_a_menu_spawns() {
+        const UI_KIT_ASSETS: &str = "embedded://bevy_feathers/";
+
+        let mut app = App::new();
+        app.add_plugins(crate::utils::GameTestPlugin);
+        app.add_plugins(GameMenuUiPlugin);
+        app.init_state::<MenuState>();
+        app.update();
+
+        // The asset server loads a font in the background.
+        let asset_server = app.world().resource::<AssetServer>().clone();
+        let is_loaded = |asset_server: &AssetServer| {
+            let font = asset_server.get_handle::<Font>(feathers::constants::fonts::REGULAR);
+            font.is_some_and(|font| asset_server.is_loaded(font.id()))
+        };
+        for _ in 0..1000 {
+            if is_loaded(&asset_server) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+            app.update();
+        }
+        assert!(is_loaded(&asset_server));
+
+        // The menu state to enter, then whether its menu has text in a font of the UI kit.
+        let cases = [
+            ("FEN input", MenuState::FenInput, true),
+            ("main", MenuState::Main, false),
+            ("FEN input again", MenuState::FenInput, true),
+        ];
+
+        for (case, menu_state, expected_any) in cases {
+            app.world_mut().resource_mut::<NextState<MenuState>>().set(menu_state);
+            app.update();
+
+            // On the frame that spawned the menu.
+            let world = app.world_mut();
+            let mut q_text_font = world.query::<&TextFont>();
+            let mut any = false;
+            for text_font in q_text_font.iter(world) {
+                let FontSource::Handle(font) = &text_font.font else {
+                    continue;
+                };
+                let path = asset_server.get_path(font.id()).map(|path| path.to_string());
+                if path.is_some_and(|path| path.starts_with(UI_KIT_ASSETS)) {
+                    any = true;
+                    assert!(asset_server.is_loaded(font.id()), "case: {case}");
+                }
+            }
+            assert_eq!(expected_any, any, "case: {case}");
         }
     }
 }
