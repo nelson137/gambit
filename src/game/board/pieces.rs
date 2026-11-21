@@ -7,10 +7,7 @@ use std::{
 use bevy::prelude::*;
 use chess::{Piece, Rank};
 
-use crate::{
-    game::{LoadGame, consts::z},
-    utils::NoopExts,
-};
+use crate::game::{LoadGame, consts::z};
 
 use super::{ChessBoardExts, TilesMap, square::Square};
 
@@ -284,11 +281,9 @@ pub struct PieceAnimationPlugin;
 
 impl Plugin for PieceAnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            .init_resource::<IsPieceAnimationPluginAdded>()
-            .add_systems(Startup, animation_layer.spawn())
-            .add_systems(Update, animate_pieces)
-            .noop();
+        app.init_resource::<IsPieceAnimationPluginAdded>();
+        app.add_systems(Startup, animation_layer.spawn());
+        app.add_systems(Update, animate_pieces);
     }
 }
 

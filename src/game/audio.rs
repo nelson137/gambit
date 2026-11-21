@@ -1,18 +1,14 @@
 use bevy::prelude::*;
 
-use crate::utils::NoopExts;
-
 use super::board::{BoardState, MovePieceCompleted, PieceColor};
 
 pub struct GameAudioPlugin;
 
 impl Plugin for GameAudioPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Observers
-            .add_observer(PlayGameAudio::handle)
-            .add_observer(PlayGameAudio::on_piece_move_completed)
-            .noop();
+        // Observers
+        app.add_observer(PlayGameAudio::handle);
+        app.add_observer(PlayGameAudio::on_piece_move_completed);
     }
 }
 

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::{cli::CliArgs, utils::NoopExts};
+use crate::cli::CliArgs;
 
 use self::{
     audio::GameAudioPlugin,
@@ -30,21 +30,18 @@ pub struct GameLogicPlugin;
 
 impl Plugin for GameLogicPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Plugins
-            .add_plugins(GameUiPlugin)
-            .add_plugins(MouseLogicPlugin)
-            .add_plugins(GameMenuLogicPlugin)
-            .add_plugins(SelectionPlugin)
-            .add_plugins(GameAudioPlugin)
-            .add_plugins(PieceAnimationPlugin)
-            .add_plugins(StockfishPlugin)
-            .add_plugins(GameOverPlugin)
-            // Startup
-            .add_systems(Startup, setup_camera)
-            .add_systems(PostStartup, load_game_on_startup)
-            // PostStartup
-            .noop();
+        // Plugins
+        app.add_plugins(GameUiPlugin);
+        app.add_plugins(MouseLogicPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(SelectionPlugin);
+        app.add_plugins(GameAudioPlugin);
+        app.add_plugins(PieceAnimationPlugin);
+        app.add_plugins(StockfishPlugin);
+        app.add_plugins(GameOverPlugin);
+        // Startup
+        app.add_systems(Startup, setup_camera);
+        app.add_systems(PostStartup, load_game_on_startup);
     }
 }
 

@@ -1,6 +1,6 @@
 use bevy::{prelude::*, ui::UiSystems};
 
-use crate::utils::{NoopExts, normal_text_font};
+use crate::utils::normal_text_font;
 
 use super::{
     board::{CapturePlugin, CaptureState, PieceColor},
@@ -16,11 +16,9 @@ impl Plugin for UiPanelsPlugin {
             panic!("Attempted to add plugin without required dependency: {CapturePlugin:?}");
         }
 
-        app.noop()
-            // The capture images are spawned into the panels, which are part of the game UI.
-            .add_systems(Startup, spawn_captures_images.after(UiSpawnSystems))
-            .add_systems(PostUpdate, captures_images_sizes.before(UiSystems::Layout))
-            .noop();
+        // The capture images are spawned into the panels, which are part of the game UI.
+        app.add_systems(Startup, spawn_captures_images.after(UiSpawnSystems));
+        app.add_systems(PostUpdate, captures_images_sizes.before(UiSystems::Layout));
     }
 }
 

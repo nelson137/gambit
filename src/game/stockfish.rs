@@ -12,7 +12,7 @@ use std::{
 use bevy::{prelude::*, tasks::IoTaskPool};
 use crossbeam_channel::{Receiver, TryRecvError, unbounded};
 
-use crate::{game::eval_bar::EvaluationUpdate, utils::NoopExts};
+use crate::game::eval_bar::EvaluationUpdate;
 
 use super::{
     LoadGame,
@@ -26,18 +26,16 @@ pub struct StockfishPlugin;
 
 impl Plugin for StockfishPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Resources
-            .init_resource::<SfCommunications>()
-            .init_resource::<StockfishPlayerColor>()
-            // Observers
-            .add_observer(update_eval_bar)
-            .add_observer(set_stockfish_player_color_on_load_game)
-            .add_observer(stockfish_move)
-            // Systems
-            .add_systems(PostStartup, initialize_stockfish)
-            .add_systems(PostUpdate, stockfish_update)
-            .noop();
+        // Resources
+        app.init_resource::<SfCommunications>();
+        app.init_resource::<StockfishPlayerColor>();
+        // Observers
+        app.add_observer(update_eval_bar);
+        app.add_observer(set_stockfish_player_color_on_load_game);
+        app.add_observer(stockfish_move);
+        // Systems
+        app.add_systems(PostStartup, initialize_stockfish);
+        app.add_systems(PostUpdate, stockfish_update);
     }
 }
 

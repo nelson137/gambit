@@ -1,20 +1,15 @@
 use bevy::prelude::*;
 
-use crate::{
-    game::consts::{CAPTURES_PANEL_HEIGHT, MIN_BOARD_SIZE},
-    utils::NoopExts,
-};
+use crate::game::consts::{CAPTURES_PANEL_HEIGHT, MIN_BOARD_SIZE};
 
 pub struct EvaluationBarPlugin;
 
 impl Plugin for EvaluationBarPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Messages
-            .add_message::<EvaluationUpdate>()
-            // Systems
-            .add_systems(Update, update_eval_bar)
-            .noop();
+        // Messages
+        app.add_message::<EvaluationUpdate>();
+        // Systems
+        app.add_systems(Update, update_eval_bar);
     }
 }
 

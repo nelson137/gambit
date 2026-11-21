@@ -3,8 +3,6 @@ use bevy::{
     asset::AssetApp,
 };
 
-use crate::utils::NoopExts;
-
 pub struct GameTestPlugin;
 
 impl Plugin for GameTestPlugin {
@@ -15,15 +13,13 @@ impl Plugin for GameTestPlugin {
             ..Default::default()
         });
 
-        app.noop()
-            .add_plugins(bevy::app::TaskPoolPlugin::default())
-            .add_plugins(bevy::asset::AssetPlugin::default())
-            .add_plugins(bevy::state::app::StatesPlugin)
-            .add_plugins(bevy::scene::ScenePlugin)
-            .add_plugins(bevy::input_focus::InputFocusPlugin)
-            .add_plugins(bevy::image::ImagePlugin::default())
-            .add_plugins(bevy::text::TextPlugin)
-            .init_asset::<bevy::shader::Shader>()
-            .noop();
+        app.add_plugins(bevy::app::TaskPoolPlugin::default());
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.add_plugins(bevy::scene::ScenePlugin);
+        app.add_plugins(bevy::input_focus::InputFocusPlugin);
+        app.add_plugins(bevy::image::ImagePlugin::default());
+        app.add_plugins(bevy::text::TextPlugin);
+        app.init_asset::<bevy::shader::Shader>();
     }
 }

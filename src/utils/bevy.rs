@@ -4,15 +4,6 @@ use bevy::{ecs, feathers, prelude::*};
 
 use crate::game::consts;
 
-pub trait NoopExts {
-    fn noop(&mut self) -> &mut Self {
-        self
-    }
-}
-
-impl NoopExts for App {}
-impl NoopExts for World {}
-
 pub fn text_font(font_size: impl Into<FontSize>, game_font_weight: GameFontWeight) -> impl Scene {
     let font_size = font_size.into();
     template(move |ctx| {

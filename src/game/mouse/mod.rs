@@ -1,7 +1,5 @@
 use bevy::prelude::*;
 
-use crate::utils::NoopExts;
-
 use super::{board::PromoterSystem, menu::MenuState};
 
 pub use self::{handler::*, position::*};
@@ -21,26 +19,24 @@ pub struct MouseLogicPlugin;
 
 impl Plugin for MouseLogicPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Resources
-            .init_resource::<MouseWorldPosition>()
-            .init_resource::<MouseBoardSquare>()
-            // Systems
-            .add_systems(
-                PreUpdate,
-                (mouse_screen_position_to_world, mouse_world_position_to_square)
-                    .chain()
-                    .after(PromoterSystem)
-                    .run_if(in_state(MenuState::Game))
-                    .run_if(mouse_is_in_world),
-            )
-            .add_systems(
-                PreUpdate,
-                (mouse_handler, update_drag_container)
-                    .run_if(in_state(MenuState::Game))
-                    .run_if(mouse_is_in_world),
-            )
-            .noop();
+        // Resources
+        app.init_resource::<MouseWorldPosition>();
+        app.init_resource::<MouseBoardSquare>();
+        // Systems
+        app.add_systems(
+            PreUpdate,
+            (mouse_screen_position_to_world, mouse_world_position_to_square)
+                .chain()
+                .after(PromoterSystem)
+                .run_if(in_state(MenuState::Game))
+                .run_if(mouse_is_in_world),
+        );
+        app.add_systems(
+            PreUpdate,
+            (mouse_handler, update_drag_container)
+                .run_if(in_state(MenuState::Game))
+                .run_if(mouse_is_in_world),
+        );
     }
 }
 

@@ -5,7 +5,7 @@ use bevy::{
 
 use crate::{
     game::{board::MovePiece, consts::z},
-    utils::{NoopExts, normal_text_font},
+    utils::normal_text_font,
 };
 
 use super::{PieceColor, PieceMeta, PieceType, Square, Tile, TilesMap};
@@ -14,18 +14,16 @@ pub struct PromotionPlugin;
 
 impl Plugin for PromotionPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Systems
-            .add_systems(Update, promotion_ui_sizes)
-            .add_systems(
-                PreUpdate,
-                promotion_click_handler
-                    .pipe(promotion_result_handler)
-                    .in_set(PromoterSystem)
-                    .run_if(is_promoting_piece)
-                    .after(UiSystems::Focus),
-            )
-            .noop();
+        // Systems
+        app.add_systems(Update, promotion_ui_sizes);
+        app.add_systems(
+            PreUpdate,
+            promotion_click_handler
+                .pipe(promotion_result_handler)
+                .in_set(PromoterSystem)
+                .run_if(is_promoting_piece)
+                .after(UiSystems::Focus),
+        );
     }
 }
 

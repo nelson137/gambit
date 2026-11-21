@@ -1,6 +1,6 @@
 use bevy::{feathers, picking, prelude::*, ui};
 
-use crate::{game::consts::z, utils::NoopExts};
+use crate::game::consts::z;
 
 use self::{fen_input_menu::*, main_menu::*};
 
@@ -14,18 +14,16 @@ pub struct GameMenuUiPlugin;
 
 impl Plugin for GameMenuUiPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            .add_plugins(feathers::FeathersPlugins)
-            .add_plugins(CustomButtonThemePlugin)
-            .add_plugins(MainMenuPlugin)
-            .add_plugins(FenInputMenuPlugin)
-            .insert_resource(feathers::theme::UiTheme(create_theme()))
-            .add_systems(Startup, load_menu_fonts)
-            .add_systems(
-                PostStartup,
-                clear_initial_window_focus.after(bevy::input_focus::set_initial_focus),
-            )
-            .noop();
+        app.add_plugins(feathers::FeathersPlugins);
+        app.add_plugins(CustomButtonThemePlugin);
+        app.add_plugins(MainMenuPlugin);
+        app.add_plugins(FenInputMenuPlugin);
+        app.insert_resource(feathers::theme::UiTheme(create_theme()));
+        app.add_systems(Startup, load_menu_fonts);
+        app.add_systems(
+            PostStartup,
+            clear_initial_window_focus.after(bevy::input_focus::set_initial_focus),
+        );
     }
 }
 
@@ -78,18 +76,16 @@ struct CustomButtonThemePlugin;
 
 impl Plugin for CustomButtonThemePlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            .configure_sets(
-                PreUpdate,
-                CustomButtonThemeSystems.after(picking::PickingSystems::Last),
-            )
-            .add_systems(
-                PreUpdate,
-                (update_custom_button_styles, update_custom_button_styles_remove)
-                    .in_set(CustomButtonThemeSystems),
-            )
-            .add_observer(on_add_custom_button_theme)
-            .noop();
+        app.configure_sets(
+            PreUpdate,
+            CustomButtonThemeSystems.after(picking::PickingSystems::Last),
+        );
+        app.add_systems(
+            PreUpdate,
+            (update_custom_button_styles, update_custom_button_styles_remove)
+                .in_set(CustomButtonThemeSystems),
+        );
+        app.add_observer(on_add_custom_button_theme);
     }
 }
 
@@ -235,31 +231,25 @@ pub struct GameMenuLogicPlugin;
 
 impl Plugin for GameMenuLogicPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // States
-            .init_state::<MenuState>()
-            // Observers
-            .add_observer(set_state_to_game_on_load)
-            // Systems
-            .add_systems(Startup, init_menu_state_from_cli)
-            .noop();
+        // States
+        app.init_state::<MenuState>();
+        // Observers
+        app.add_observer(set_state_to_game_on_load);
+        // Systems
+        app.add_systems(Startup, init_menu_state_from_cli);
     }
 }
 
 #[cfg(test)]
 pub mod test {
-    use crate::utils::NoopExts;
-
     use super::*;
 
     pub struct TestMenuStateInGamePlugin;
 
     impl Plugin for TestMenuStateInGamePlugin {
         fn build(&self, app: &mut App) {
-            app.noop()
-                .init_state::<MenuState>()
-                .add_systems(PreStartup, |mut s: ResMut<NextState<_>>| s.set(MenuState::Game))
-                .noop();
+            app.init_state::<MenuState>();
+            app.add_systems(PreStartup, |mut s: ResMut<NextState<_>>| s.set(MenuState::Game));
         }
     }
 }

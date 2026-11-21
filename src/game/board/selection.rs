@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::{
     game::{LoadGame, menu::MenuState, mouse::Dragging},
-    utils::{CommandsTriggerMany, NoopExts},
+    utils::CommandsTriggerMany,
 };
 
 use super::{
@@ -16,30 +16,28 @@ pub struct SelectionPlugin;
 
 impl Plugin for SelectionPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            // Resources
-            .init_resource::<SelectionState>()
-            // Events
-            .add_message::<MouseSelectionEvent>()
-            // Observers
-            .add_observer(Select::handle)
-            .add_observer(Unselect::handle)
-            .add_observer(EnableLastMove::handle)
-            .add_observer(DisableSelectionHighlight::handle)
-            .add_observer(DisableHints::handle)
-            .add_observer(DisableLastMove::handle)
-            // Observers - LoadGame
-            .add_observer(|_load_game: On<LoadGame>, mut commands: Commands| {
-                commands.trigger(Unselect);
-                commands.trigger(DisableLastMove);
-            })
-            // Observers - StartPromotion
-            .add_observer(|_start_promotion: On<StartPromotion>, mut commands: Commands| {
-                commands.trigger(Unselect);
-            })
-            // Systems
-            .add_systems(Update, handle_mouse_selection_events.run_if(in_state(MenuState::Game)))
-            .noop();
+        // Resources
+        app.init_resource::<SelectionState>();
+        // Events
+        app.add_message::<MouseSelectionEvent>();
+        // Observers
+        app.add_observer(Select::handle);
+        app.add_observer(Unselect::handle);
+        app.add_observer(EnableLastMove::handle);
+        app.add_observer(DisableSelectionHighlight::handle);
+        app.add_observer(DisableHints::handle);
+        app.add_observer(DisableLastMove::handle);
+        // Observers - LoadGame
+        app.add_observer(|_load_game: On<LoadGame>, mut commands: Commands| {
+            commands.trigger(Unselect);
+            commands.trigger(DisableLastMove);
+        });
+        // Observers - StartPromotion
+        app.add_observer(|_start_promotion: On<StartPromotion>, mut commands: Commands| {
+            commands.trigger(Unselect);
+        });
+        // Systems
+        app.add_systems(Update, handle_mouse_selection_events.run_if(in_state(MenuState::Game)));
     }
 }
 

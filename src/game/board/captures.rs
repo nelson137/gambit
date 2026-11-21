@@ -2,13 +2,10 @@ use std::ops::{Index, IndexMut};
 
 use bevy::prelude::*;
 
-use crate::{
-    game::{
-        LoadGame,
-        board::{PieceColor, PieceType},
-        panels::MaterialAdvantageLabel,
-    },
-    utils::NoopExts,
+use crate::game::{
+    LoadGame,
+    board::{PieceColor, PieceType},
+    panels::MaterialAdvantageLabel,
 };
 
 use super::{BoardPlugin, PieceMeta};
@@ -22,12 +19,10 @@ impl Plugin for CapturePlugin {
             panic!("Attempted to add plugin without required dependency: {BoardPlugin:?}");
         }
 
-        app.noop()
-            // Resources
-            .init_resource::<CaptureState>()
-            // Observers
-            .add_observer(load_capture_state)
-            .noop();
+        // Resources
+        app.init_resource::<CaptureState>();
+        // Observers
+        app.add_observer(load_capture_state);
     }
 }
 

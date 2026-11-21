@@ -2,8 +2,6 @@ use bevy::{app::prelude::*, ecs::prelude::*, prelude::Deref};
 use bevy_egui::{EguiContext, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use bevy_inspector_egui::DefaultInspectorConfigPlugin;
 
-use crate::utils::NoopExts;
-
 use super::DebugInspectorPlugin;
 
 use self::state::InspectorState;
@@ -15,15 +13,13 @@ mod state;
 
 impl Plugin for DebugInspectorPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            .add_plugins(EguiPlugin::default())
-            .add_plugins(DefaultInspectorConfigPlugin)
-            .init_resource::<InspectorState>()
-            .init_resource::<DebugInspectorIsUsingMouse>()
-            .add_systems(PreStartup, (gizmos::spawn_gizmo_camera, gizmos::configure_gizmos))
-            .add_systems(EguiPrimaryContextPass, inspector_ui)
-            .add_systems(Update, self::gizmos::draw_entity_hover_gizmo)
-            .noop();
+        app.add_plugins(EguiPlugin::default());
+        app.add_plugins(DefaultInspectorConfigPlugin);
+        app.init_resource::<InspectorState>();
+        app.init_resource::<DebugInspectorIsUsingMouse>();
+        app.add_systems(PreStartup, (gizmos::spawn_gizmo_camera, gizmos::configure_gizmos));
+        app.add_systems(EguiPrimaryContextPass, inspector_ui);
+        app.add_systems(Update, self::gizmos::draw_entity_hover_gizmo);
     }
 }
 

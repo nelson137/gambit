@@ -1,7 +1,5 @@
 use bevy::prelude::*;
 
-use crate::utils::NoopExts;
-
 use super::{
     board::{BoardPlugin, CapturePlugin, PromotionPlugin},
     consts::{MIN_BOARD_SIZE, UI_GAP_VAL},
@@ -15,16 +13,14 @@ pub struct GameUiPlugin;
 
 impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
-        app.noop()
-            .add_plugins(GameMenuUiPlugin)
-            .add_plugins(MouseUiPlugin)
-            .add_plugins(BoardPlugin)
-            .add_plugins(CapturePlugin)
-            .add_plugins(UiPanelsPlugin)
-            .add_plugins(EvaluationBarPlugin)
-            .add_plugins(PromotionPlugin)
-            .add_systems(Startup, ui.spawn().in_set(UiSpawnSystems))
-            .noop();
+        app.add_plugins(GameMenuUiPlugin);
+        app.add_plugins(MouseUiPlugin);
+        app.add_plugins(BoardPlugin);
+        app.add_plugins(CapturePlugin);
+        app.add_plugins(UiPanelsPlugin);
+        app.add_plugins(EvaluationBarPlugin);
+        app.add_plugins(PromotionPlugin);
+        app.add_systems(Startup, ui.spawn().in_set(UiSpawnSystems));
     }
 }
 
