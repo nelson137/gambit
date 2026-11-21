@@ -1,6 +1,6 @@
 use std::borrow::Borrow;
 
-use bevy::{ecs, feathers, prelude::*, state};
+use bevy::{ecs, feathers, prelude::*};
 
 use crate::game::consts;
 
@@ -123,17 +123,4 @@ impl<'w, 's> CommandsTriggerMany for Commands<'w, 's> {
             self.trigger(f(*e.borrow()));
         }
     }
-}
-
-pub fn entity_set_state_on<'w, 't, S, E>(
-    state: S,
-) -> impl ecs::system::ObserverSystem<E, (), ()> + Clone
-where
-    S: state::state::FreelyMutableState,
-    E: EntityEvent + for<'a> Event<Trigger<'a> = ecs::event::EntityTrigger>,
-{
-    let system = move |_event: On<E>, mut next_state: ResMut<NextState<S>>| {
-        next_state.set(state.clone());
-    };
-    ecs::system::IntoObserverSystem::into_system(system)
 }

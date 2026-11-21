@@ -1,6 +1,6 @@
 use bevy::{feathers, prelude::*, text, ui_widgets};
 
-use crate::utils::{GameFontWeight, GameInheritableFont, entity_set_state_on, text_font};
+use crate::utils::{GameFontWeight, GameInheritableFont, text_font};
 
 use super::MenuState;
 
@@ -121,7 +121,9 @@ fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
         @feathers::controls::FeathersButton
         Node { width: percent(78), height: vh(10) }
         @GameInheritableFont { @font_size: FontSize::Vh(7.) }
-        on(entity_set_state_on::<MenuState, ui_widgets::Activate>(target_menu_state))
+        on(move |_: On<ui_widgets::Activate>, mut next_state: ResMut<NextState<MenuState>>| {
+            next_state.set(target_menu_state);
+        })
         Children [
             (Text(text) feathers::theme::ThemedText),
         ]
