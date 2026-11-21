@@ -50,7 +50,25 @@ pub(super) const BUTTON_COLOR_PRESSED: Color = Color::srgb(
     0x6f as f32 / u8::MAX as f32,
 );
 
-pub(super) fn ui() -> impl Scene {
+pub(super) struct MainMenuPlugin;
+
+impl Plugin for MainMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(MenuState::Main), menu.spawn());
+    }
+}
+
+/// Return the main menu on its dim layer, which lasts while the menu state is `Main`.
+fn menu() -> impl Scene {
+    bsn! {
+        super::menu_dim_layer(MenuState::Main)
+        Children [
+            ui(),
+        ]
+    }
+}
+
+fn ui() -> impl Scene {
     bsn! {
         #GameMenu
         GameMenu
@@ -107,5 +125,45 @@ fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
         Children [
             (Text(text) feathers::theme::ThemedText),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exists_only_in_main_state() {
+        let mut app = App::new();
+        app.add_plugins(crate::utils::GameTestPlugin);
+        app.add_plugins(MainMenuPlugin);
+        app.init_state::<MenuState>();
+        app.update();
+
+        let world = app.world_mut();
+        let mut q_menu = world.query_filtered::<(), With<GameMenu>>();
+        let mut q_dim_layer = world.query_filtered::<(), With<GameMenuDimLayer>>();
+
+        // The menu state starts in `Main`.
+        assert_eq!(1, q_menu.iter(world).count());
+        assert_eq!(1, q_dim_layer.iter(world).count());
+
+        // The menu state to enter, then the number of main menus in it.
+        let cases = [
+            ("game", MenuState::Game, 0),
+            ("main after game", MenuState::Main, 1),
+            ("FEN input", MenuState::FenInput, 0),
+            ("main after FEN input", MenuState::Main, 1),
+            ("main while in main", MenuState::Main, 1),
+        ];
+
+        for (case, menu_state, expected) in cases {
+            app.world_mut().resource_mut::<NextState<MenuState>>().set(menu_state);
+            app.update();
+
+            let world = app.world();
+            assert_eq!(expected, q_menu.iter(world).count(), "case: {case}");
+            assert_eq!(expected, q_dim_layer.iter(world).count(), "case: {case}");
+        }
     }
 }

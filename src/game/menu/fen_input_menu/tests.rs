@@ -11,7 +11,10 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use super::{super::MenuState, *};
+use super::{
+    super::{GameMenuDimLayer, MenuState},
+    *,
+};
 
 static NONE: LazyLock<String> = LazyLock::new(|| Color::NONE.to_srgba().to_hex());
 static RED: LazyLock<String> = LazyLock::new(|| palettes::css::RED.to_hex());
@@ -155,7 +158,6 @@ impl TestBed {
         app.add_plugins(bevy::input_focus::InputDispatchPlugin);
         app.add_plugins(FenInputMenuPlugin);
         app.init_state::<MenuState>();
-        app.add_systems(Startup, ui.spawn());
 
         // A key press goes to the control that has focus by way of the primary window.
         app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -166,7 +168,8 @@ impl TestBed {
             loaded_games.0.push(game);
         });
 
-        // The first frame spawns the menu. Entering the menu runs the second one.
+        // The menu state starts in `Main`, as it does in the game. Entering the FEN input menu
+        // spawns it.
         let mut test_bed = Self { app };
         test_bed.update(1);
         test_bed.enter_fen_input_menu();
@@ -284,10 +287,16 @@ impl TestBed {
         self.update(1);
     }
 
-    fn leave_fen_input_menu(&mut self) {
+    fn enter_main_menu(&mut self) {
         let world = self.app.world_mut();
         world.resource_mut::<NextState<MenuState>>().set(MenuState::Main);
         self.update(1);
+    }
+
+    /// Enter the main menu, then enter the FEN input menu again.
+    fn reenter_fen_input_menu(&mut self) {
+        self.enter_main_menu();
+        self.enter_fen_input_menu();
     }
 }
 
@@ -538,6 +547,11 @@ impl TestBed {
         self.element_mut::<LoadButton>().contains::<ui::InteractionDisabled>()
     }
 
+    fn activate_cancel_button(&mut self) {
+        self.element_mut::<CancelButton>().trigger(|entity| Activate { entity });
+        self.update(1);
+    }
+
     fn activate_load_button(&mut self) {
         self.element_mut::<LoadButton>().trigger(|entity| Activate { entity });
         self.update(1);
@@ -577,8 +591,7 @@ mod on_menu_enter {
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
         assert_eq!(NON_DEFAULT_FEN, test_bed.get_state().fen());
 
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
     }
 
@@ -589,8 +602,7 @@ mod on_menu_enter {
         test_bed.type_fen_input_value(NON_DEFAULT_FEN);
         assert_eq!(NON_DEFAULT_FEN, test_bed.get_fen_input_value());
 
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         assert_eq!("", test_bed.get_fen_input_value());
     }
 
@@ -605,8 +617,7 @@ mod on_menu_enter {
         assert_eq!("5", test_bed.get_halfmove_clock());
         assert_eq!("10", test_bed.get_fullmove_count());
 
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         test_bed.assert_default_controls();
     }
 
@@ -618,8 +629,7 @@ mod on_menu_enter {
         assert!(!test_bed.get_state().is_checked_fen_valid());
         assert!(test_bed.get_load_button_disabled());
 
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
         test_bed.assert_default_controls();
     }
@@ -631,8 +641,7 @@ mod on_menu_enter {
         test_bed.commit_fen_input_value("abc");
         assert!(test_bed.get_fen_input_invalid());
 
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         assert!(!test_bed.get_fen_input_invalid());
 
         // Back to only indicating on blur.
@@ -816,10 +825,9 @@ mod fen_input_commit {
         assert_eq!(&FenInputMenuState::default(), test_bed.get_state());
         assert_eq!(parse_count, test_bed.get_fen_parse_count());
 
-        // The input that the menu emptied.
+        // The input of the menu that was entered again.
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
-        test_bed.leave_fen_input_menu();
-        test_bed.enter_fen_input_menu();
+        test_bed.reenter_fen_input_menu();
         let parse_count = test_bed.get_fen_parse_count();
 
         test_bed.focus_and_blur_fen_input();
@@ -2155,6 +2163,28 @@ mod fullmove_count {
         assert!(test_bed.get_fen_input_invalid());
         assert!(!test_bed.get_state().is_checked_fen_valid());
         assert_eq!(&state_before, test_bed.get_state());
+    }
+}
+
+mod cancel_button {
+    use super::*;
+
+    #[test]
+    fn despawns_menu() {
+        let mut test_bed = TestBed::new();
+
+        let world = test_bed.app.world_mut();
+        let mut q_menu = world.query_filtered::<(), With<FenInputMenu>>();
+        let mut q_dim_layer = world.query_filtered::<(), With<GameMenuDimLayer>>();
+        assert_eq!(1, q_menu.iter(world).count());
+        assert_eq!(1, q_dim_layer.iter(world).count());
+
+        test_bed.activate_cancel_button();
+
+        let world = test_bed.app.world();
+        assert_eq!(MenuState::Main, **world.resource::<State<MenuState>>());
+        assert_eq!(0, q_menu.iter(world).count());
+        assert_eq!(0, q_dim_layer.iter(world).count());
     }
 }
 

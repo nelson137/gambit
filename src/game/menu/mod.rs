@@ -17,9 +17,9 @@ impl Plugin for GameMenuUiPlugin {
         app.noop()
             .add_plugins(feathers::FeathersPlugins)
             .add_plugins(CustomButtonThemePlugin)
+            .add_plugins(MainMenuPlugin)
             .add_plugins(FenInputMenuPlugin)
             .insert_resource(feathers::theme::UiTheme(create_theme()))
-            .add_systems(Startup, menu_ui.spawn())
             .noop();
     }
 }
@@ -169,20 +169,14 @@ fn set_custom_button_styles(
     commands.entity(button_ent).insert(feathers::cursor::EntityCursor::System(cursor_shape));
 }
 
-fn menu_ui() -> impl Scene {
-    bsn! {
-        menu_dim_layer()
-        Children [
-            main_menu::ui(),
-            fen_input_menu::ui(),
-        ]
-    }
-}
-
-fn menu_dim_layer() -> impl Scene {
+/// Return the dim layer that a menu sits on.
+///
+/// The layer is despawned, along with its menu, when the menu state leaves the given one.
+fn menu_dim_layer(menu_state: MenuState) -> impl Scene {
     bsn! {
         #GameMenuDimLayer
         GameMenuDimLayer
+        DespawnOnExit<MenuState>(menu_state)
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7))
         GlobalZIndex(z::G_MENU)
         Node {
@@ -208,9 +202,6 @@ impl Plugin for GameMenuLogicPlugin {
             .add_observer(set_state_to_game_on_load)
             // Systems
             .add_systems(Startup, init_menu_state_from_cli)
-            .add_systems(OnEnter(MenuState::Main), OnEnterMenuState::main)
-            .add_systems(OnEnter(MenuState::FenInput), OnEnterMenuState::fen_input)
-            .add_systems(OnEnter(MenuState::Game), OnEnterMenuState::game)
             .noop();
     }
 }

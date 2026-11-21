@@ -16,6 +16,8 @@ use crate::{
     utils::{GameFontWeight, text_font},
 };
 
+use super::MenuState;
+
 pub use state::FenInputMenuState;
 use state::FenOutcome;
 
@@ -31,10 +33,12 @@ impl Plugin for FenInputMenuPlugin {
 
         app.add_observer(FenTextInputInvalid::on_add);
         app.add_observer(FenTextInputInvalid::on_remove);
-        app.add_systems(OnEnter(super::MenuState::FenInput), reset_fen_input_menu);
+        app.add_systems(OnEnter(MenuState::FenInput), (menu.spawn(), reset_fen_input_menu).chain());
         app.add_systems(
             Update,
-            update_load_button_disabled.run_if(resource_changed::<FenInputMenuState>),
+            update_load_button_disabled
+                .run_if(resource_changed::<FenInputMenuState>)
+                .run_if(in_state(MenuState::FenInput)),
         );
     }
 }
@@ -523,21 +527,29 @@ fn item_border_radius() -> BorderRadius {
     BorderRadius::all(px(4))
 }
 
-/// Reset the menu to its defaults. Run when `MenuState::FenInput` is entered.
+/// Reset the menu to its defaults. Run when `MenuState::FenInput` is entered, after the menu is
+/// spawned.
 ///
-/// Reset the `FenInputMenuState` to its default, empty the FEN text input, mark the input as valid
-/// and set validation to lazy, and set every position control from the state.
+/// Reset the `FenInputMenuState` to its default, and set every position control from the state. The
+/// FEN text input needs no reset: the menu is spawned with an empty input that is marked as valid,
+/// with lazy validation.
 fn reset_fen_input_menu(mut state: ResMut<FenInputMenuState>, mut controls: FenInputMenuControls) {
     state.reset();
-
-    controls.set_fen_text_input_value(String::new());
-    controls.set_fen_text_input_invalid(false);
-    controls.set_fen_text_input_live_validation(false);
 
     controls.set_position_controls(&state);
 }
 
-pub(super) fn ui() -> impl Scene {
+/// Return the FEN input menu on its dim layer, which lasts while the menu state is `FenInput`.
+fn menu() -> impl Scene {
+    bsn! {
+        super::menu_dim_layer(MenuState::FenInput)
+        Children [
+            ui(),
+        ]
+    }
+}
+
+fn ui() -> impl Scene {
     bsn! {
         #FenInputMenu
         FenInputMenu
@@ -1116,9 +1128,9 @@ fn update_load_button_disabled(state: Res<FenInputMenuState>, mut controls: FenI
 
 fn on_cancel_button_activate(
     _: On<ui_widgets::Activate>,
-    mut next_state: ResMut<NextState<super::MenuState>>,
+    mut next_state: ResMut<NextState<MenuState>>,
 ) {
-    next_state.set(super::MenuState::Main);
+    next_state.set(MenuState::Main);
 }
 
 /// Commit the FEN text input's value, then load the game from the state. Run when the load button

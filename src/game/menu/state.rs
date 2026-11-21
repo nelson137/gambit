@@ -1,10 +1,8 @@
 use std::{fmt, hash, mem};
 
-use bevy::{ecs::system::QueryLens, prelude::*};
+use bevy::prelude::*;
 
 use crate::{cli::CliArgs, game::LoadGame};
-
-use super::{FenInputMenu, GameMenu, GameMenuDimLayer};
 
 #[derive(Clone, Copy, Debug, Default, Eq, States)]
 pub enum MenuState {
@@ -47,40 +45,4 @@ impl fmt::Display for MenuState {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(self, f)
     }
-}
-
-pub(super) struct OnEnterMenuState;
-
-impl OnEnterMenuState {
-    pub(super) fn main(
-        mut q: ParamSet<(
-            Query<&mut Node, With<GameMenuDimLayer>>,
-            Query<&mut Node, With<GameMenu>>,
-            Query<&mut Node, With<FenInputMenu>>,
-        )>,
-    ) {
-        set_menu_display(q.p0().transmute_lens(), Display::Flex);
-        set_menu_display(q.p1().transmute_lens(), Display::Flex);
-        set_menu_display(q.p2().transmute_lens(), Display::None);
-    }
-
-    pub(super) fn fen_input(
-        mut q: ParamSet<(
-            Query<&mut Node, With<GameMenuDimLayer>>,
-            Query<&mut Node, With<GameMenu>>,
-            Query<&mut Node, With<FenInputMenu>>,
-        )>,
-    ) {
-        set_menu_display(q.p0().transmute_lens(), Display::Flex);
-        set_menu_display(q.p1().transmute_lens(), Display::None);
-        set_menu_display(q.p2().transmute_lens(), Display::Flex);
-    }
-
-    pub(super) fn game(mut q_menu: Query<&mut Node, With<GameMenuDimLayer>>) {
-        set_menu_display(q_menu.transmute_lens(), Display::None);
-    }
-}
-
-fn set_menu_display(mut q_lens_menu: QueryLens<&mut Node>, display: Display) {
-    q_lens_menu.query().iter_mut().for_each(|mut node| node.display = display);
 }
