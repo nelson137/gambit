@@ -125,17 +125,14 @@ impl<'w, 's> CommandsTriggerMany for Commands<'w, 's> {
     }
 }
 
-pub fn set_state_on<'w, 't, const AUTO_PROPAGATE: bool, S, E, T>(
+pub fn entity_set_state_on<'w, 't, S, E>(
     state: S,
 ) -> impl ecs::system::ObserverSystem<E, (), ()> + Clone
 where
     S: state::state::FreelyMutableState,
-    E: EntityEvent
-        + for<'a> Event<Trigger<'a> = ecs::event::PropagateEntityTrigger<AUTO_PROPAGATE, E, T>>,
-    T: ecs::traversal::Traversal<E> + 'static,
+    E: EntityEvent + for<'a> Event<Trigger<'a> = ecs::event::EntityTrigger>,
 {
-    let system = move |mut event: On<E>, mut next_state: ResMut<NextState<S>>| {
-        event.propagate(false);
+    let system = move |_event: On<E>, mut next_state: ResMut<NextState<S>>| {
         next_state.set(state.clone());
     };
     ecs::system::IntoObserverSystem::into_system(system)

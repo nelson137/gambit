@@ -156,6 +156,7 @@ impl TestBed {
         app.add_plugins(bevy::input::InputPlugin);
         app.add_plugins(bevy::input_focus::InputFocusPlugin);
         app.add_plugins(bevy::input_focus::InputDispatchPlugin);
+        app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
         app.add_plugins(FenInputMenuPlugin);
         app.init_state::<MenuState>();
 
@@ -254,21 +255,28 @@ impl TestBed {
         self.update(1);
     }
 
-    /// Press and release a key. The control that has focus receives both.
-    fn press_key(&mut self, key_code: KeyCode, logical_key: Key) {
+    /// Send a key press or a key release. The control that has focus receives it.
+    fn send_key(&mut self, key_code: KeyCode, logical_key: Key, state: ButtonState) {
         let world = self.app.world_mut();
         let window = world.query_filtered::<Entity, With<PrimaryWindow>>().single(world).unwrap();
-        for state in [ButtonState::Pressed, ButtonState::Released] {
-            let logical_key = logical_key.clone();
-            let text = None;
-            let input = KeyboardInput { key_code, logical_key, state, text, repeat: false, window };
-            self.app.world_mut().write_message(input);
-            self.update(1);
-        }
+        let text = None;
+        let input = KeyboardInput { key_code, logical_key, state, text, repeat: false, window };
+        world.write_message(input);
+        self.update(1);
+    }
+
+    /// Press and release a key.
+    fn press_key(&mut self, key_code: KeyCode, logical_key: Key) {
+        self.send_key(key_code, logical_key.clone(), ButtonState::Pressed);
+        self.send_key(key_code, logical_key, ButtonState::Released);
     }
 
     fn press_enter(&mut self) {
         self.press_key(KeyCode::Enter, Key::Enter);
+    }
+
+    fn get_focus(&self) -> Option<Entity> {
+        self.app.world().resource::<InputFocus>().get()
     }
 
     /// Clear the focus, and run two frames so that the load button can react.
@@ -569,6 +577,23 @@ fn non_default_builder_matches_non_default_fen() {
 
 mod on_menu_enter {
     use super::*;
+
+    #[test]
+    fn focuses_fen_input() {
+        let mut test_bed = TestBed::new();
+
+        let fen_input = test_bed.element_id::<FenTextInput>();
+        assert_eq!(Some(fen_input), test_bed.get_focus());
+
+        // The focus is on another control when the menu is left. Entering the menu again spawns a
+        // new FEN text input, which takes the focus.
+        test_bed.element_set_focus::<CancelButton>();
+        test_bed.reenter_fen_input_menu();
+
+        let new_fen_input = test_bed.element_id::<FenTextInput>();
+        assert_ne!(fen_input, new_fen_input);
+        assert_eq!(Some(new_fen_input), test_bed.get_focus());
+    }
 
     #[test]
     fn default_state() {
@@ -2334,5 +2359,103 @@ mod load_button {
         test_bed.clear_focus();
         assert_eq!(parse_count + 1, test_bed.get_fen_parse_count());
         assert_eq!(1, test_bed.get_loaded_games().len());
+    }
+}
+
+mod tab_navigation {
+    use super::*;
+
+    /// The controls that the Tab key stops at while the en passant file menu is hidden, in order.
+    ///
+    /// Each entry holds:
+    ///
+    /// 1. A label.
+    /// 2. A closure that returns the entity of the control.
+    const TAB_STOPS: [(&str, fn(&mut TestBed) -> Entity); 12] = [
+        ("FEN text input", |t| t.element_id::<FenTextInput>()),
+        ("side to move white", |t| t.element_id::<SideToMoveRadioButtonWhite>()),
+        ("side to move black", |t| t.element_id::<SideToMoveRadioButtonBlack>()),
+        ("en passant checkbox", |t| t.element_id::<EnPassantCheckbox>()),
+        ("castle rights white kingside", |t| t.element_id::<CastleRightsWhiteKingsideCheckbox>()),
+        ("castle rights white queenside", |t| t.element_id::<CastleRightsWhiteQueensideCheckbox>()),
+        ("castle rights black kingside", |t| t.element_id::<CastleRightsBlackKingsideCheckbox>()),
+        ("castle rights black queenside", |t| t.element_id::<CastleRightsBlackQueensideCheckbox>()),
+        ("halfmove clock", |t| t.element_number_input_editable::<HalfmoveClockNumberInput>()),
+        ("fullmove count", |t| t.element_number_input_editable::<FullmoveCountNumberInput>()),
+        ("cancel button", |t| t.element_id::<CancelButton>()),
+        ("load button", |t| t.element_id::<LoadButton>()),
+    ];
+
+    #[test]
+    fn tab_moves_focus_to_next_control() {
+        let mut test_bed = TestBed::new();
+
+        // The menu opens with the focus on the first control, and Tab on the last control wraps
+        // around.
+        for (case, tab_stop) in TAB_STOPS[1..].iter().chain(&TAB_STOPS[..1]) {
+            test_bed.press_key(KeyCode::Tab, Key::Tab);
+
+            let expected = tab_stop(&mut test_bed);
+            assert_eq!(Some(expected), test_bed.get_focus(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn shift_tab_moves_focus_to_previous_control() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.send_key(KeyCode::ShiftLeft, Key::Shift, ButtonState::Pressed);
+
+        // The menu opens with the focus on the first control, where Shift+Tab wraps around.
+        for (case, tab_stop) in TAB_STOPS.iter().rev().chain(&TAB_STOPS[TAB_STOPS.len() - 1..]) {
+            test_bed.press_key(KeyCode::Tab, Key::Tab);
+
+            let expected = tab_stop(&mut test_bed);
+            assert_eq!(Some(expected), test_bed.get_focus(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn tab_stops_at_en_passant_file_menu_only_while_it_shows() {
+        let mut test_bed = TestBed::new();
+
+        // Whether en passant is checked, then the control that Tab moves to from the checkbox.
+        let cases: [(&str, bool, fn(&mut TestBed) -> Entity); 3] = [
+            ("unchecked", false, |t| t.element_id::<CastleRightsWhiteKingsideCheckbox>()),
+            ("checked", true, |t| t.element_id::<EnPassantMenuButton>()),
+            ("unchecked again", false, |t| t.element_id::<CastleRightsWhiteKingsideCheckbox>()),
+        ];
+
+        for (case, checked, next_tab_stop) in cases {
+            if checked != test_bed.get_en_passant_checkbox() {
+                test_bed.set_en_passant_checkbox(checked);
+            }
+
+            test_bed.element_set_focus::<EnPassantCheckbox>();
+            test_bed.press_key(KeyCode::Tab, Key::Tab);
+
+            let expected = next_tab_stop(&mut test_bed);
+            assert_eq!(Some(expected), test_bed.get_focus(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn keeps_invalid_fen_while_tabbing_through_controls() {
+        let mut test_bed = TestBed::new();
+
+        // The first Tab moves the focus off the FEN text input, which commits the value.
+        test_bed.type_fen_input_value("abc");
+        for _ in TAB_STOPS {
+            test_bed.press_key(KeyCode::Tab, Key::Tab);
+        }
+
+        // Back on the FEN text input, after every other control has had the focus.
+        let fen_input = test_bed.element_id::<FenTextInput>();
+        assert_eq!(Some(fen_input), test_bed.get_focus());
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(!test_bed.get_state().is_checked_fen_valid());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::default(), "tabbed through");
     }
 }

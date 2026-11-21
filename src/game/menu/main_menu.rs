@@ -1,6 +1,6 @@
-use bevy::{feathers, prelude::*, text};
+use bevy::{feathers, prelude::*, text, ui_widgets};
 
-use crate::utils::{GameFontWeight, GameInheritableFont, set_state_on, text_font};
+use crate::utils::{GameFontWeight, GameInheritableFont, entity_set_state_on, text_font};
 
 use super::MenuState;
 
@@ -121,7 +121,7 @@ fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
         @feathers::controls::FeathersButton
         Node { width: percent(78), height: vh(10) }
         @GameInheritableFont { @font_size: FontSize::Vh(7.) }
-        on(set_state_on::<_, MenuState, Pointer<Click>, _>(target_menu_state))
+        on(entity_set_state_on::<MenuState, ui_widgets::Activate>(target_menu_state))
         Children [
             (Text(text) feathers::theme::ThemedText),
         ]
@@ -130,7 +130,68 @@ fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
 
 #[cfg(test)]
 mod tests {
+    use bevy::{
+        input::{
+            ButtonState,
+            keyboard::{Key, KeyboardInput},
+        },
+        input_focus::InputFocus,
+        window::PrimaryWindow,
+    };
+
     use super::*;
+
+    #[test]
+    fn buttons_enter_their_menu_state() {
+        // The name of a button, then the menu state that it enters.
+        let cases = [("StartGameButton", MenuState::Game), ("LoadFenButton", MenuState::FenInput)];
+
+        for (button, expected) in cases {
+            let mut app = App::new();
+            app.add_plugins(crate::utils::GameTestPlugin);
+            app.add_plugins(MainMenuPlugin);
+            app.init_state::<MenuState>();
+            app.update();
+
+            let world = app.world_mut();
+            let mut q_names = world.query::<(Entity, &Name)>();
+            let (entity, _) =
+                q_names.iter(world).find(|(_, name)| name.as_str() == button).unwrap();
+            world.entity_mut(entity).trigger(|entity| ui_widgets::Activate { entity });
+            app.update();
+
+            assert_eq!(expected, **app.world().resource::<State<MenuState>>(), "button: {button}");
+        }
+    }
+
+    #[test]
+    fn tab_moves_focus_to_next_button() {
+        let mut app = App::new();
+        app.add_plugins(crate::utils::GameTestPlugin);
+        app.add_plugins(bevy::input::InputPlugin);
+        app.add_plugins(bevy::input_focus::InputDispatchPlugin);
+        app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
+        app.add_plugins(MainMenuPlugin);
+        app.init_state::<MenuState>();
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        app.update();
+
+        // The first Tab focuses the first button, and Tab on the last button wraps around.
+        for button in ["StartGameButton", "LoadFenButton", "StartGameButton"] {
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                let (key_code, logical_key) = (KeyCode::Tab, Key::Tab);
+                let text = None;
+                let input =
+                    KeyboardInput { key_code, logical_key, state, text, repeat: false, window };
+                app.world_mut().write_message(input);
+                app.update();
+            }
+
+            let world = app.world();
+            let focus = world.resource::<InputFocus>().get().unwrap();
+            assert_eq!(Some(button), world.entity(focus).get::<Name>().map(Name::as_str));
+        }
+    }
 
     #[test]
     fn exists_only_in_main_state() {

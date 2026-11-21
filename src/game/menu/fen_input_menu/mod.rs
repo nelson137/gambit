@@ -5,6 +5,7 @@ use bevy::{
         self,
         constants::{fonts, size},
     },
+    input_focus::tab_navigation::TabIndex,
     picking,
     prelude::*,
     text::{self, TextSection},
@@ -109,6 +110,10 @@ struct EnPassantCheckbox;
 #[derive(Component, Clone, Copy, Default)]
 struct EnPassantMenu;
 
+/// The "File" button of the en passant file menu, which opens its popup.
+#[derive(Component, Clone, Copy, Default)]
+struct EnPassantMenuButton;
+
 /// The popup of the en passant file menu, which holds one option per file.
 #[derive(Component, Clone, Copy, Default)]
 struct EnPassantMenuPopup;
@@ -168,6 +173,7 @@ struct FenInputMenuControls<'w, 's> {
     q_side_to_move_button_black: ControlQuery<'w, 's, SideToMoveRadioButtonBlack>,
     q_en_passant_checkbox: ControlQuery<'w, 's, EnPassantCheckbox>,
     q_en_passant_menu: ControlQuery<'w, 's, EnPassantMenu>,
+    q_en_passant_menu_button: ControlQuery<'w, 's, EnPassantMenuButton>,
     q_en_passant_file_label: ControlQuery<'w, 's, EnPassantFileLabel>,
     q_castle_checkbox_white_kingside: ControlQuery<'w, 's, CastleRightsWhiteKingsideCheckbox>,
     q_castle_checkbox_white_queenside: ControlQuery<'w, 's, CastleRightsWhiteQueensideCheckbox>,
@@ -347,12 +353,22 @@ impl FenInputMenuControls<'_, '_> {
 
     /// Show the en passant file menu and the file label with `file` selected, or hide both when
     /// given `None`.
+    ///
+    /// Make the menu button a tab stop only while the menu shows.
     fn set_en_passant_menu(&mut self, file: Option<chess::File>) {
         let visibility = if file.is_some() { Visibility::Visible } else { Visibility::Hidden };
+        let tab_index = TabIndex(-(file.is_none() as i32));
+
         let entity = self.q_en_passant_menu.single().unwrap();
         self.commands.entity(entity).insert(visibility);
+
+        // Skip the menu button if it is not visible.
+        let entity = self.q_en_passant_menu_button.single().unwrap();
+        self.commands.entity(entity).insert(tab_index);
+
         let entity = self.q_en_passant_file_label.single().unwrap();
         self.commands.entity(entity).insert(visibility);
+
         if let Some(file) = file {
             self.commands.queue(move |world: &mut World| {
                 let mut entity = world.entity_mut(entity);
@@ -617,6 +633,7 @@ fn ui_row_fen() -> impl Scene {
                 Children [
                     (
                         FenTextInput
+                        bevy::input_focus::AutoFocus
                         @feathers::controls::FeathersTextInput { @visible_width: 70_f32 }
                         on(on_fen_text_edit_change)
                         on(on_fen_text_input_focus_lost)
@@ -795,6 +812,7 @@ fn ui_row_en_passant() -> impl Scene {
                 Visibility::Hidden
                 Children [
                     (
+                        EnPassantMenuButton
                         ui_widgets::ActivateOnPress
                         ui_widgets::MenuButton
                         Node {
@@ -809,7 +827,7 @@ fn ui_row_en_passant() -> impl Scene {
                         template_value(feathers::controls::ButtonVariant::Normal)
                         picking::hover::Hovered
                         feathers::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Pointer)
-                        bevy::input_focus::tab_navigation::TabIndex(0)
+                        TabIndex(-1)
                         feathers::focus::FocusIndicator
                         super::CustomButtonTheme(feathers::palette::GRAY_3)
                         feathers::font_styles::InheritableFont {
@@ -1096,7 +1114,7 @@ fn ui_row_action_buttons() -> impl Scene {
                 template_value(feathers::controls::ButtonVariant::Normal)
                 picking::hover::Hovered
                 feathers::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Pointer)
-                bevy::input_focus::tab_navigation::TabIndex(0)
+                TabIndex(0)
                 feathers::focus::FocusIndicator
                 feathers::font_styles::InheritableFont {
                     font: fonts::REGULAR,

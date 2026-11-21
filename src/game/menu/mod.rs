@@ -21,6 +21,10 @@ impl Plugin for GameMenuUiPlugin {
             .add_plugins(FenInputMenuPlugin)
             .insert_resource(feathers::theme::UiTheme(create_theme()))
             .add_systems(Startup, load_menu_fonts)
+            .add_systems(
+                PostStartup,
+                clear_initial_window_focus.after(bevy::input_focus::set_initial_focus),
+            )
             .noop();
     }
 }
@@ -38,6 +42,21 @@ struct MenuFonts {
 fn load_menu_fonts(asset_server: Res<AssetServer>, mut commands: Commands) {
     let _feathers_regular = asset_server.load(feathers::constants::fonts::REGULAR);
     commands.insert_resource(MenuFonts { _feathers_regular });
+}
+
+/// Clear the focus that bevy gives the primary window at startup. Run in `PostStartup`, after bevy
+/// sets that focus.
+///
+/// The window is not in any tab group, so the first Tab from it produces a warning that "users will
+/// not be able to navigate back to this entity". Tabbing works without an initial focus on the
+/// window.
+fn clear_initial_window_focus(
+    mut input_focus: ResMut<bevy::input_focus::InputFocus>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+) {
+    if input_focus.get() == Some(*window) {
+        input_focus.clear();
+    }
 }
 
 fn create_theme() -> feathers::theme::ThemeProps {
@@ -188,11 +207,16 @@ fn set_custom_button_styles(
 /// Return the dim layer that a menu sits on.
 ///
 /// The layer is despawned, along with its menu, when the menu state leaves the given one.
+///
+/// The layer is also the tab group of the menu, so the Tab key moves the focus through the menu's
+/// controls. The group is not modal, because the Tab key only uses a modal group once the focus is
+/// inside it.
 fn menu_dim_layer(menu_state: MenuState) -> impl Scene {
     bsn! {
         #GameMenuDimLayer
         GameMenuDimLayer
         DespawnOnExit<MenuState>(menu_state)
+        bevy::input_focus::tab_navigation::TabGroup
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7))
         GlobalZIndex(z::G_MENU)
         Node {
@@ -247,6 +271,18 @@ mod tests {
     use bevy::text::FontSource;
 
     use super::*;
+
+    #[test]
+    fn clears_window_focus_at_startup() {
+        let mut app = App::new();
+        app.add_plugins(crate::utils::GameTestPlugin);
+        app.add_plugins(GameMenuUiPlugin);
+        app.init_state::<MenuState>();
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        app.update();
+
+        assert_eq!(None, app.world().resource::<bevy::input_focus::InputFocus>().get());
+    }
 
     #[test]
     fn ui_kit_fonts_are_loaded_when_a_menu_spawns() {
