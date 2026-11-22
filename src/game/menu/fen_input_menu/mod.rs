@@ -217,12 +217,12 @@ impl FenInputMenuControls<'_, '_> {
     /// - `Invalid`: leave the value as typed, mark the input as invalid, and set validation to
     ///   live. Leave the state's position and the position controls untouched.
     ///
-    /// A blur commits the value, and so does every handler that a click can reach while the FEN
-    /// text input has focus: the radio, checkbox, and file menu handlers, and the load button. They
-    /// cannot rely on the blur having run. A press moves the focus, but the blur is only processed
-    /// later in that frame, and a control's change fires on release. If both land in one frame, the
-    /// handler would otherwise build on a state that does not include the typed FEN, and overwrite
-    /// the value.
+    /// A blur commits the value, and so does Enter in the FEN text input. So does every handler
+    /// that a click can reach while the FEN text input has focus: the radio, checkbox, and file
+    /// menu handlers, and the load button. They cannot rely on the blur having run. A press moves
+    /// the focus, but the blur is only processed later in that frame, and a control's change fires
+    /// on release. If both land in one frame, the handler would otherwise build on a state that
+    /// does not include the typed FEN, and overwrite the value.
     ///
     /// The number input handlers do not commit the value. See `Number Inputs`.
     fn commit_fen(&mut self, state: &mut ResMut<FenInputMenuState>) -> FenOutcome {
@@ -245,6 +245,16 @@ impl FenInputMenuControls<'_, '_> {
         }
 
         outcome
+    }
+
+    /// Load the game from the given state, or do nothing when given a state that is invalid.
+    fn try_load_game(&mut self, state: &FenInputMenuState) {
+        if !state.is_checked_fen_valid() {
+            return;
+        }
+        let Ok(board) = state.try_board() else { return };
+        let game = LoadGame::in_game(board, state.halfmove_clock(), state.fullmove_count());
+        self.commands.trigger(game);
     }
 }
 
@@ -636,6 +646,7 @@ fn ui_row_fen() -> impl Scene {
                         bevy::input_focus::AutoFocus
                         @feathers::controls::FeathersTextInput { @visible_width: 70_f32 }
                         on(on_fen_text_edit_change)
+                        on(on_fen_text_input_enter)
                         on(on_fen_text_input_focus_lost)
                     ),
                 ]
@@ -649,7 +660,8 @@ fn ui_row_fen() -> impl Scene {
 // The input's value is parsed when it is committed, and the state, the position controls, and the
 // value only change together. A blur commits the value. So do the radio, checkbox, file menu and
 // load button handlers: see `FenInputMenuControls::commit_fen`. A commit does nothing if the value
-// is the same as the last commit.
+// is the same as the last commit. Enter commits the value and then loads the game if the FEN is
+// valid, which is what the load button does.
 //
 // - A valid commit gives the state the parsed position, rewrites the value in canonical form, and
 //   syncs the position controls.
@@ -668,6 +680,22 @@ fn ui_row_fen() -> impl Scene {
 // The edit still applies and the value is rewritten, but the input is marked invalid, just as it is
 // with an unparseable value, until a later edit or commit produces a position that can become a
 // board.
+
+/// Commit the FEN text input's value, then load the game from the state. Run when the FEN text
+/// input receives a key.
+///
+/// Do nothing unless the key is a press of Enter. Do not load when the state is invalid after the
+/// commit.
+fn on_fen_text_input_enter(
+    key: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    mut state: ResMut<FenInputMenuState>,
+    mut controls: FenInputMenuControls,
+) {
+    if is_enter_press(&key.input) {
+        controls.commit_fen(&mut state);
+        controls.try_load_game(&state);
+    }
+}
 
 fn on_fen_text_input_focus_lost(
     _: On<bevy::input_focus::FocusLost>,
@@ -1050,8 +1078,10 @@ fn ui_row_counts() -> impl Scene {
 // Neither observer commits the value of the FEN text input first. Enter and a blur both need the
 // number input to have focus, and the blur of the FEN text input has committed the value by then.
 
+/// Return whether the given input is a press of the Enter key, and not a repeat from holding the
+/// key down.
 fn is_enter_press(input: &bevy::input::keyboard::KeyboardInput) -> bool {
-    input.key_code == KeyCode::Enter && input.state.is_pressed()
+    input.key_code == KeyCode::Enter && input.state.is_pressed() && !input.repeat
 }
 
 fn on_halfmove_input_enter(
@@ -1159,18 +1189,10 @@ fn on_load_button_activate(
     _: On<ui_widgets::Activate>,
     mut state: ResMut<FenInputMenuState>,
     mut controls: FenInputMenuControls,
-    mut commands: Commands,
 ) {
     // A typed FEN that is invalid marks the input and disables the button instead of loading.
     controls.commit_fen(&mut state);
-
-    if !state.is_checked_fen_valid() {
-        return;
-    }
-    let Ok(board) = state.try_board() else {
-        return;
-    };
-    commands.trigger(LoadGame::in_game(board, state.halfmove_clock(), state.fullmove_count()));
+    controls.try_load_game(&state);
 }
 
 #[cfg(test)]

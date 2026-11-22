@@ -1409,6 +1409,82 @@ mod fen_input_border {
     }
 }
 
+mod fen_input_enter_key {
+    use super::*;
+
+    #[test]
+    fn loads_default_position_from_empty_fen_input() {
+        let mut test_bed = TestBed::new();
+
+        // The menu opens with the focus on the empty FEN text input.
+        test_bed.press_enter();
+
+        assert_eq!([(chess::Board::default(), 0, 1)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn loads_typed_fen() {
+        let mut test_bed = TestBed::new();
+
+        // Not in canonical form, and with pieces that only the value holds.
+        let typed = "  r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w qkQK - 300 4  ";
+        let expected_board = chess::Board::from_str(typed.trim()).unwrap();
+
+        test_bed.type_fen_input_value(typed);
+        test_bed.press_enter();
+
+        assert_eq!([(expected_board, u8::MAX, 4)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn rejects_invalid_typed_fen() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.type_fen_input_value("abc");
+        test_bed.press_enter();
+
+        assert!(test_bed.get_loaded_games().is_empty());
+        assert_eq!("abc", test_bed.get_fen_input_value());
+        assert!(test_bed.get_fen_input_invalid());
+        assert!(test_bed.get_load_button_disabled());
+        assert_eq!(FenBuilder::default(), test_bed.get_state().fen());
+        test_bed.assert_position_controls(&FenBuilder::default(), "rejected");
+    }
+
+    #[test]
+    fn loads_valid_fen_typed_after_rejected_fen() {
+        let mut test_bed = TestBed::new();
+
+        let expected_board = chess::Board::from_str(NON_DEFAULT_FEN).unwrap();
+
+        test_bed.type_fen_input_value("abc");
+        test_bed.press_enter();
+        assert!(test_bed.get_loaded_games().is_empty());
+
+        test_bed.type_fen_input_value(NON_DEFAULT_FEN);
+        test_bed.press_enter();
+
+        assert_eq!([(expected_board, 5, 10)], test_bed.get_loaded_games());
+    }
+
+    #[test]
+    fn ignores_repeats_of_held_enter() {
+        let mut test_bed = TestBed::new();
+
+        // A held key sends repeats of its press. The FEN text input receives them when Enter
+        // activates the main menu's button, which opens this menu, and the key stays down.
+        let world = test_bed.app.world_mut();
+        let window = world.query_filtered::<Entity, With<PrimaryWindow>>().single(world).unwrap();
+        let (key_code, logical_key, state) = (KeyCode::Enter, Key::Enter, ButtonState::Pressed);
+        let text = None;
+        let input = KeyboardInput { key_code, logical_key, state, text, repeat: true, window };
+        world.write_message(input);
+        test_bed.update(1);
+
+        assert!(test_bed.get_loaded_games().is_empty());
+    }
+}
+
 mod side_to_move {
     use chess::{ALL_COLORS, Color::*};
 
