@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use crate::game::{
     LoadGame,
     board::{PieceColor, PieceType},
-    panels::MaterialAdvantageLabel,
+    panels::{CapturesImage, MaterialAdvantageLabel},
 };
 
 use super::{BoardPlugin, PieceMeta};
@@ -195,17 +195,10 @@ impl IndexMut<PieceType> for ColorCaptures {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CapState {
     pub image_handles: Vec<Handle<Image>>,
-    pub image_entity: Entity,
     pub count: u8,
-}
-
-impl Default for CapState {
-    fn default() -> Self {
-        Self { image_handles: Vec::new(), image_entity: Entity::PLACEHOLDER, count: 0 }
-    }
 }
 
 impl CapState {
@@ -271,18 +264,18 @@ impl Command for CapStateUpdate {
         let mut state = world.resource_mut::<CaptureState>();
         let cap = state.patch(self);
         let count = cap.count;
-        let image_entity = cap.image_entity;
         let handle = cap.handle();
 
-        if let Ok(mut image_entity) = world.get_entity_mut(image_entity) {
-            if let Some(mut node) = image_entity.get_mut::<Node>() {
+        for (cap_image, mut node, mut image) in
+            world.query::<(&CapturesImage, &mut Node, &mut ImageNode)>().iter_mut(world)
+        {
+            if cap_image.color == self.color && cap_image.typ == self.typ {
                 node.display = match count {
                     0 => Display::None,
                     _ => Display::Flex,
                 };
-            }
-            if let Some(mut image) = image_entity.get_mut::<ImageNode>() {
                 image.image = handle;
+                break;
             }
         }
 

@@ -3,21 +3,14 @@ use bevy::{prelude::*, ui::UiSystems};
 use crate::utils::normal_text_font;
 
 use super::{
-    board::{CapturePlugin, CaptureState, PieceColor},
+    board::{PieceColor, PieceType},
     consts::{CAPTURES_PANEL_HEIGHT, UI_GAP_VAL},
-    ui::UiSpawnSystems,
 };
 
 pub struct UiPanelsPlugin;
 
 impl Plugin for UiPanelsPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<CapturePlugin>() {
-            panic!("Attempted to add plugin without required dependency: {CapturePlugin:?}");
-        }
-
-        // The capture images are spawned into the panels, which are part of the game UI.
-        app.add_systems(Startup, spawn_captures_images.after(UiSpawnSystems));
         app.add_systems(PostUpdate, captures_images_sizes.before(UiSystems::Layout));
     }
 }
@@ -31,8 +24,14 @@ pub struct ProfileImage;
 #[derive(Component, Clone, Default)]
 pub struct PanelInnerContainer;
 
+/// The image of the pieces of one type that a player has captured.
 #[derive(Component, Clone, Default)]
-pub struct CapturesImage;
+pub struct CapturesImage {
+    /// The color of the player who made the captures.
+    pub color: PieceColor,
+    /// The type of the captured pieces.
+    pub typ: PieceType,
+}
 
 const PROFILE_IMAGE_SIZE: f32 = CAPTURES_PANEL_HEIGHT;
 const PROFILE_IMAGE_SIZE_VAL: Val = Val::Px(PROFILE_IMAGE_SIZE);
@@ -73,7 +72,6 @@ pub struct PanelBuilder {
 impl PanelBuilder {
     fn into_scene(self) -> impl Scene {
         let color = self.color;
-        let profile_image_path = self.profile_image_path;
 
         bsn! {
             Name::new(self.name)
@@ -88,11 +86,7 @@ impl PanelBuilder {
                 (
                     #ProfileImage
                     ProfileImage
-                    template(move |ctx| {
-                        let asset_server = ctx.resource::<AssetServer>();
-                        let profile_image_handle = asset_server.load(profile_image_path);
-                        Ok(ImageNode::new(profile_image_handle))
-                    })
+                    ImageNode { image: { self.profile_image_path } }
                     Node { width: PROFILE_IMAGE_SIZE_VAL, height: PROFILE_IMAGE_SIZE_VAL }
                 ),
                 (
@@ -117,13 +111,23 @@ impl PanelBuilder {
                             Node {
                                 width: percent(100.0),
                                 height: percent(100.0),
+                                margin: { px(2).top() },
                             }
-                            template(move |ctx| {
-                                Ok(SpawnCapturesImages {
-                                    entity: ctx.entity.id(),
-                                    color
-                                })
-                            })
+                            Children [
+                                captures_image(color, PieceType::PAWN),
+                                captures_image(color, PieceType::KNIGHT),
+                                captures_image(color, PieceType::BISHOP),
+                                captures_image(color, PieceType::ROOK),
+                                captures_image(color, PieceType::QUEEN),
+                                (
+                                    MaterialAdvantageLabel(color)
+                                    normal_text_font(12.)
+                                    Text("+6")
+                                    TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5))
+                                    Visibility::Hidden
+                                    Node { margin: UiRect { top: px(2), bottom: px(-2) } }
+                                ),
+                            ]
                         )
                     ]
                 )
@@ -132,38 +136,13 @@ impl PanelBuilder {
     }
 }
 
-#[derive(Component)]
-struct SpawnCapturesImages {
-    entity: Entity,
-    color: PieceColor,
-}
-
-fn spawn_captures_images(
-    mut commands: Commands,
-    mut capture_state: ResMut<CaptureState>,
-    q_spawn_captures_images: Query<&SpawnCapturesImages>,
-) {
-    for spawn in &q_spawn_captures_images {
-        for cap_state in capture_state[spawn.color].iter_mut() {
-            let image = cap_state.image_handles[0].clone();
-            cap_state.image_entity = commands
-                .spawn_scene(bsn! {
-                    CapturesImage
-                    ChildOf({ spawn.entity })
-                    ImageNode{ image }
-                    Node { display: Display::None, margin: { UI_GAP_VAL.right() } }
-                })
-                .id();
-        }
-
-        commands.spawn_scene(bsn! {
-            MaterialAdvantageLabel({ spawn.color })
-            ChildOf({ spawn.entity })
-            normal_text_font(12.)
-            Text("+6")
-            TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5))
-            Visibility::Hidden
-        });
+/// Return the capture image of the given piece type for the player of the given color, which
+/// starts hidden.
+fn captures_image(color: PieceColor, typ: PieceType) -> impl Scene {
+    bsn! {
+        CapturesImage { color, typ }
+        ImageNode
+        Node { display: Display::None, margin: { UI_GAP_VAL.right() } }
     }
 }
 

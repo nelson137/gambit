@@ -95,7 +95,9 @@ impl LoadGame {
 mod tests {
     use crate::utils::GameTestPlugin;
 
-    use super::{menu::test::TestMenuStateInGamePlugin, panels::CapturesImage, *};
+    use super::{
+        board::CaptureState, menu::test::TestMenuStateInGamePlugin, panels::CapturesImage, *,
+    };
 
     #[test]
     fn startup_fen_shows_capture_images() {
@@ -111,14 +113,17 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let mut q_captures_images =
-            world.query_filtered::<(&Node, &ImageNode), With<CapturesImage>>();
+        let mut q_captures_images = world.query::<(&CapturesImage, &Node, &ImageNode)>();
         let captures_images: Vec<_> = q_captures_images.iter(world).collect();
+        let capture_state = world.resource::<CaptureState>();
 
         assert_eq!(10, captures_images.len());
-        for (node, image) in captures_images {
-            assert_eq!(Display::Flex, node.display);
-            assert_ne!(Handle::default(), image.image);
+        for (&CapturesImage { color, typ }, node, image) in captures_images {
+            // The last image of a piece type shows all of its pieces.
+            let expected_image = capture_state[color][typ].image_handles.last();
+
+            assert_eq!(Display::Flex, node.display, "{color} {typ}");
+            assert_eq!(expected_image, Some(&image.image), "{color} {typ}");
         }
     }
 }
