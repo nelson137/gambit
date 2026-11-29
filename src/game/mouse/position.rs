@@ -1,8 +1,7 @@
-use bevy::{prelude::*, window::PrimaryWindow};
-use chess::{File, Rank};
+use bevy::{prelude::*, ui::RelativeCursorPosition, window::PrimaryWindow};
 
 use crate::game::{
-    board::{Square, UiBoard},
+    board::{Square, Tile},
     camera::MainCamera,
 };
 
@@ -31,34 +30,9 @@ pub(super) fn mouse_screen_position_to_world(
 #[derive(Default, Deref, DerefMut, Resource)]
 pub(super) struct MouseBoardSquare(pub Option<Square>);
 
-pub(super) fn mouse_world_position_to_square(
-    board: Single<(&UiGlobalTransform, &ComputedNode), With<UiBoard>>,
-    mouse_world_pos: Res<MouseWorldPosition>,
+pub(super) fn update_mouse_board_square(
+    q_tiles: Query<(&RelativeCursorPosition, &Square), With<Tile>>,
     mut mouse_sq: ResMut<MouseBoardSquare>,
 ) {
-    let mouse_pos = **mouse_world_pos;
-
-    let (board_global_transf, board_computed_node) = *board;
-    let inverse_scale_factor = board_computed_node.inverse_scale_factor();
-    let board_pos = board_global_transf.translation.trunc() * inverse_scale_factor;
-    let board_size = board_computed_node.size() * inverse_scale_factor;
-    let tile_size = board_size / 8.0;
-
-    let board_top_left = board_pos - (board_size / 2.0);
-    let mouse_board_pos = mouse_pos - board_top_left;
-
-    let mouse_in_board = 0.0 < mouse_board_pos.x
-        && mouse_board_pos.x < board_size.x
-        && 0.0 < mouse_board_pos.y
-        && mouse_board_pos.y < board_size.y;
-
-    **mouse_sq = if mouse_in_board {
-        let mouse_board_pos_a1 = Vec2::new(mouse_board_pos.x, board_size.y - mouse_board_pos.y);
-        let mouse_square_index = mouse_board_pos_a1 / tile_size;
-        let file = File::from_index(mouse_square_index.x as usize);
-        let rank = Rank::from_index(mouse_square_index.y as usize);
-        Some(Square::from_coords(rank, file))
-    } else {
-        None
-    };
+    **mouse_sq = q_tiles.iter().find(|(rel, _)| rel.cursor_over).map(|(_, sq)| *sq);
 }

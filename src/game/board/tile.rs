@@ -1,6 +1,6 @@
 use std::collections::{HashMap, hash_map::Entry};
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::RelativeCursorPosition};
 use chess::{File, Rank};
 
 use crate::utils::normal_text_font;
@@ -74,6 +74,7 @@ pub(super) fn tiles() -> impl SceneList {
             Name::new(format!("Tile ({square})"))
             Tile
             template_value(square)
+            RelativeCursorPosition
             Node {
                 position_type: PositionType::Relative,
                 width: percent(100.0 / 8.0),
