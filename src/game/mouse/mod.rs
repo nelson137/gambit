@@ -2,7 +2,8 @@ use bevy::{prelude::*, ui::UiSystems};
 
 use super::{board::PromoterSystem, menu::MenuState};
 
-pub use self::{handler::*, position::*};
+pub use self::handler::*;
+use self::position::*;
 
 mod handler;
 mod position;
@@ -20,7 +21,6 @@ pub struct MouseLogicPlugin;
 impl Plugin for MouseLogicPlugin {
     fn build(&self, app: &mut App) {
         // Resources
-        app.init_resource::<MouseWorldPosition>();
         app.init_resource::<MouseBoardSquare>();
         // Systems
         app.add_systems(
@@ -35,10 +35,7 @@ impl Plugin for MouseLogicPlugin {
         );
         app.add_systems(
             PreUpdate,
-            (mouse_screen_position_to_world, update_drag_container)
-                .chain()
-                .run_if(in_state(MenuState::Game))
-                .run_if(mouse_is_in_world),
+            update_drag_container.run_if(in_state(MenuState::Game)).run_if(mouse_is_in_world),
         );
     }
 }

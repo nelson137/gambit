@@ -1,11 +1,11 @@
-use bevy::prelude::*;
+use bevy::{prelude::*, window::PrimaryWindow};
 
 use crate::game::{
     board::{MouseSelectionEvent, Square, Tile, TilesMap},
     consts::z,
 };
 
-use super::position::{MouseBoardSquare, MouseWorldPosition};
+use super::position::MouseBoardSquare;
 
 pub(super) fn mouse_handler(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
@@ -38,18 +38,21 @@ pub(super) fn drag_container() -> impl Scene {
 }
 
 pub(super) fn update_drag_container(
-    mouse_world_pos: Res<MouseWorldPosition>,
+    win: Single<&Window, With<PrimaryWindow>>,
     q_tiles: Query<&ComputedNode, With<Tile>>,
     mut q_container: Single<&mut Node, With<DragContainer>>,
 ) {
+    // The cursor position is in logical pixels from the top left of the window. That is also the
+    // position in the UI, because the camera has no viewport.
+    let Some(cursor_pos) = win.cursor_position() else { return };
     let Some(tile_computed_node) = q_tiles.iter().next() else { return };
     let inverse_scale_factor = tile_computed_node.inverse_scale_factor();
     let Vec2 { x: width, y: height } = tile_computed_node.size() * inverse_scale_factor;
     let node = &mut **q_container;
     node.width = px(width);
     node.height = px(height);
-    node.top = px(mouse_world_pos.y - height / 2.0);
-    node.left = px(mouse_world_pos.x - width / 2.0);
+    node.top = px(cursor_pos.y - height / 2.0);
+    node.left = px(cursor_pos.x - width / 2.0);
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
