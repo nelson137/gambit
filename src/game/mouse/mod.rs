@@ -25,15 +25,11 @@ impl Plugin for MouseLogicPlugin {
         // Systems
         app.add_systems(
             PreUpdate,
-            (mouse_screen_position_to_world, mouse_world_position_to_square)
+            (
+                (mouse_screen_position_to_world, mouse_world_position_to_square).chain(),
+                (mouse_handler.after(PromoterSystem), update_drag_container),
+            )
                 .chain()
-                .after(PromoterSystem)
-                .run_if(in_state(MenuState::Game))
-                .run_if(mouse_is_in_world),
-        );
-        app.add_systems(
-            PreUpdate,
-            (mouse_handler, update_drag_container)
                 .run_if(in_state(MenuState::Game))
                 .run_if(mouse_is_in_world),
         );
