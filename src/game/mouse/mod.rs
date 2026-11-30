@@ -1,6 +1,6 @@
 use bevy::{prelude::*, ui::UiSystems};
 
-use super::{board::PromoterSystem, menu::MenuState};
+use super::{board::PromoterSystems, menu::MenuState};
 
 pub use self::handler::*;
 use self::position::*;
@@ -27,7 +27,7 @@ impl Plugin for MouseLogicPlugin {
             PreUpdate,
             (
                 update_mouse_board_square.after(UiSystems::Focus),
-                mouse_handler.after(PromoterSystem),
+                mouse_handler.after(PromoterSystems),
             )
                 .chain()
                 .run_if(in_state(MenuState::Game))

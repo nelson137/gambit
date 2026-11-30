@@ -20,7 +20,7 @@ impl Plugin for PromotionPlugin {
             PreUpdate,
             promotion_click_handler
                 .pipe(promotion_result_handler)
-                .in_set(PromoterSystem)
+                .in_set(PromoterSystems)
                 .run_if(is_promoting_piece)
                 .after(UiSystems::Focus),
         );
@@ -28,7 +28,7 @@ impl Plugin for PromotionPlugin {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, SystemSet)]
-pub struct PromoterSystem;
+pub struct PromoterSystems;
 
 #[derive(Component, Clone, Default)]
 pub struct PromotionUi(PieceColor);
