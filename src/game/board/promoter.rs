@@ -1,6 +1,8 @@
 use bevy::{
+    feathers::cursor::EntityCursor,
     prelude::*,
     ui::{FocusPolicy, UiSystems},
+    window::SystemCursorIcon,
 };
 
 use crate::{
@@ -85,6 +87,7 @@ fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
         PromotionButton(typ)
         Button
         template_value(FocusPolicy::Block)
+        EntityCursor::System(SystemCursorIcon::Pointer)
         BackgroundColor(Color::WHITE)
         Children [
             (
@@ -108,6 +111,7 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
                 Button
                 BackgroundColor(CANCEL_BUTTON_BG_COLOR)
                 template_value(FocusPolicy::Block)
+                EntityCursor::System(SystemCursorIcon::Pointer)
                 Node {
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
