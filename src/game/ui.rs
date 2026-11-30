@@ -20,13 +20,9 @@ impl Plugin for GameUiPlugin {
         app.add_plugins(UiPanelsPlugin);
         app.add_plugins(EvaluationBarPlugin);
         app.add_plugins(PromotionPlugin);
-        app.add_systems(Startup, ui.spawn().in_set(UiSpawnSystems));
+        app.add_systems(Startup, ui.spawn());
     }
 }
-
-/// The systems that spawn the game UI in `Startup`.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, SystemSet)]
-pub struct UiSpawnSystems;
 
 #[derive(Component, Clone, Default)]
 pub struct Ui;

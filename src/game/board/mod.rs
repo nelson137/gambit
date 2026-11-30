@@ -1,7 +1,5 @@
 use bevy::{prelude::*, ui::UiSystems};
 
-use crate::game::ui::UiSpawnSystems;
-
 pub use self::{
     captures::*, highlight_tile::*, hints::*, icons::*, moves::*, pieces::*, promoter::*,
     selection::*, square::*, state::*, tile::*, ui::*,
@@ -33,6 +31,12 @@ impl Plugin for BoardPlugin {
         app.init_resource::<GameStatus>();
         app.init_resource::<BoardState>();
         // Observers
+        app.add_observer(Tile::on_add);
+        app.add_observer(Tile::on_remove);
+        app.add_observer(HighlightTile::on_add);
+        app.add_observer(HighlightTile::on_remove);
+        app.add_observer(Hint::on_add);
+        app.add_observer(Hint::on_remove);
         app.add_observer(set_board_on_load_game);
         app.add_observer(spawn_pieces_on_load_game);
         app.add_observer(ShowEndGameIcon::handle);
@@ -40,15 +44,7 @@ impl Plugin for BoardPlugin {
         app.add_observer(ShowDrawIcons::handle);
         app.add_observer(hide_end_game_icons_on_load_game);
         // Systems
-        app.add_systems(
-            Startup,
-            (
-                promoters.spawn(),
-                end_game_icons,
-                // The tiles, highlights, and hints are part of the game UI.
-                (load_tile_map, load_highlight_map, load_hint_map).after(UiSpawnSystems),
-            ),
-        );
+        app.add_systems(Startup, (promoters.spawn(), end_game_icons));
         app.add_systems(PostUpdate, end_game_icon_size.before(UiSystems::Layout));
     }
 }
