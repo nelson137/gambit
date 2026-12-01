@@ -1,4 +1,8 @@
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{
+    feathers::cursor::{EntityCursor, OverrideCursor},
+    prelude::*,
+    window::{PrimaryWindow, SystemCursorIcon},
+};
 
 use crate::game::{
     board::{MouseSelectionEvent, Square, Tile, TilesMap},
@@ -34,6 +38,8 @@ pub(super) fn drag_container() -> impl Scene {
         DragContainer
         Node
         GlobalZIndex(z::G_PIECE_MOVE)
+        // The container follows the cursor, so it must not take the pointer from what is below it
+        template_value(Pickable::IGNORE)
     }
 }
 
@@ -65,17 +71,24 @@ impl Dragging {
     pub fn on_add(
         add: On<Add, Self>,
         mut commands: Commands,
+        mut override_cursor: ResMut<OverrideCursor>,
         drag_container: Single<Entity, With<DragContainer>>,
     ) {
+        // Show the grabbing cursor for as long as the piece is dragged
+        override_cursor.0 = Some(EntityCursor::System(SystemCursorIcon::Grabbing));
+
         commands.entity(*drag_container).add_child(add.entity);
     }
 
     pub fn on_remove(
         remove: On<Remove, Self>,
         mut commands: Commands,
+        mut override_cursor: ResMut<OverrideCursor>,
         tiles_map: Res<TilesMap>,
         q_dragging: Query<&Self>,
     ) {
+        override_cursor.0 = None;
+
         let Ok(dragging) = q_dragging.get(remove.entity) else { return };
         let original_tile = tiles_map.at(dragging.original_square);
         commands.entity(original_tile).add_child(remove.entity);

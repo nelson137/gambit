@@ -4,7 +4,7 @@ use std::{
     ops::Not,
 };
 
-use bevy::prelude::*;
+use bevy::{feathers::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
 use chess::{Piece, Rank};
 
 use crate::game::{LoadGame, consts::z};
@@ -214,6 +214,7 @@ pub(super) fn spawn_pieces_on_load_game(
                     width: percent(100.0),
                     height: percent(100.0),
                 }
+                EntityCursor::System(SystemCursorIcon::Grab)
                 on(crate::game::mouse::Dragging::on_add)
                 on(crate::game::mouse::Dragging::on_remove)
                 on(super::move_piece)
@@ -298,6 +299,8 @@ fn animation_layer() -> impl Scene {
         #AnimationLayer
         AnimationLayer
         GlobalZIndex(z::G_PIECE_MOVE)
+        // The layer covers the whole window, so it must not take the pointer from what is below it
+        template_value(Pickable::IGNORE)
         Node {
             top: px(0),
             left: px(0),
