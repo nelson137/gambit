@@ -8,7 +8,7 @@ use crate::game::{
     panels::{CapturesImage, MaterialAdvantageLabel},
 };
 
-use super::{BoardPlugin, PieceMeta};
+use super::{BoardPlugin, PieceMeta, PromotedPawn};
 
 #[derive(Debug)]
 pub struct CapturePlugin;
@@ -304,12 +304,16 @@ pub struct Captured(pub Entity);
 pub fn on_piece_captured(
     captured: On<Captured>,
     mut commands: Commands,
-    mut q_data: Query<(&PieceMeta, &mut Visibility)>,
+    mut q_data: Query<(&PieceMeta, Has<PromotedPawn>, &mut Visibility)>,
 ) {
-    let Ok((&PieceMeta { mut color, typ }, mut vis)) = q_data.get_mut(captured.0) else {
+    let Ok((&PieceMeta { mut color, typ }, is_promoted_pawn, mut vis)) = q_data.get_mut(captured.0)
+    else {
         return;
     };
-    trace!(?color, ?typ, "Capture piece");
+    trace!(?color, ?typ, is_promoted_pawn, "Capture piece");
+
+    // A promoted pawn is captured as the pawn that it started as
+    let typ = if is_promoted_pawn { PieceType::PAWN } else { typ };
 
     *vis = Visibility::Hidden;
 
@@ -318,4 +322,44 @@ pub fn on_piece_captured(
     color = !color;
 
     commands.queue(CapStateUpdate::new(color, typ, CapStateDiff::Increment));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        game::{
+            board::{MovePiece, PiecesMap, Square},
+            menu::test::TestMenuStateInGamePlugin,
+            ui::GameUiPlugin,
+        },
+        utils::GameTestPlugin,
+    };
+
+    use super::*;
+
+    #[test]
+    fn captured_promoted_piece_counts_as_pawn() {
+        // White has already lost its queen, and Black captures the queen that White promotes to.
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(TestMenuStateInGamePlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        let board = "1r5k/P7/8/8/8/8/8/7K w - - 0 1".parse().unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.update();
+        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+        let rook = app.world().resource::<PiecesMap>().at(Square::B8);
+        let promotion = Some(PieceType::QUEEN);
+        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+        app.update();
+
+        app.world_mut().trigger(MovePiece::new(rook, Square::B8, Square::A8, None, false));
+
+        app.update();
+
+        let captures = &app.world().resource::<CaptureState>()[PieceColor::BLACK];
+        assert_eq!(8, captures[PieceType::PAWN].count);
+        assert_eq!(1, captures[PieceType::QUEEN].count);
+    }
 }

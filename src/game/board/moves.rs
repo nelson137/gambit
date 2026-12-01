@@ -4,8 +4,8 @@ use chess::File;
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
 use super::{
-    BoardState, Captured, GameStatus, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece,
-    Square, TilesMap,
+    BoardState, Captured, GameStatus, PieceColor, PieceMeta, PieceType, PiecesMap, PromotedPawn,
+    PromotingPiece, Square, TilesMap,
 };
 
 #[derive(EntityEvent, Debug, PartialEq, Eq)]
@@ -35,10 +35,12 @@ pub fn move_piece(
     asset_server: Res<AssetServer>,
     pieces_map: Res<PiecesMap>,
     board_state: Res<BoardState>,
-    mut q_info: Query<(&PieceMeta, &mut ImageNode)>,
+    mut q_info: Query<(&mut PieceMeta, &mut ImageNode)>,
 ) {
     let MovePiece { entity, from_sq, to_sq, promotion, animate } = *move_piece;
-    let Ok((&PieceMeta { color, typ }, mut image)) = q_info.get_mut(entity) else { return };
+    let Ok((mut meta, mut image)) = q_info.get_mut(entity) else { return };
+    // The type that makes the move. A promotion changes the type of the piece below.
+    let PieceMeta { color, typ } = *meta;
 
     trace!(?color, ?typ, %from_sq, %to_sq, ?promotion, "Move piece");
 
@@ -46,9 +48,10 @@ pub fn move_piece(
     commands.entity(entity).remove::<Dragging>();
 
     if let Some(promo_typ) = promotion {
-        // Update the piece texture
-        let new_asset_path = PieceMeta::new(color, promo_typ).asset_path();
-        image.image = asset_server.load(new_asset_path);
+        // Update the piece type and texture
+        meta.typ = promo_typ;
+        image.image = asset_server.load(meta.asset_path());
+        commands.entity(entity).insert(PromotedPawn);
     } else if typ == PieceType::PAWN && to_sq.get_rank() == color.to_their_backrank() {
         // Start promotion
         commands.entity(entity).insert(PromotingPiece::new(from_sq, to_sq));
@@ -216,4 +219,63 @@ pub struct MovePieceCompleted {
     pub is_capture: bool,
     pub is_castle: bool,
     pub color: PieceColor,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        game::{LoadGame, menu::test::TestMenuStateInGamePlugin, ui::GameUiPlugin},
+        utils::GameTestPlugin,
+    };
+
+    use super::*;
+
+    /// Build an app with the game UI, and load the board of the given FEN.
+    fn build_app(fen: &str) -> App {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(TestMenuStateInGamePlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        app.world_mut().trigger(LoadGame::in_game(fen.parse().unwrap(), 0, 1));
+        app.update();
+        app
+    }
+
+    #[test]
+    fn promotion_changes_piece_type() {
+        let mut app = build_app("8/P7/8/8/8/8/8/k6K w - - 0 1");
+        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+
+        let promotion = Some(PieceType::QUEEN);
+        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+        app.update();
+
+        let expected = PieceMeta::new(PieceColor::WHITE, PieceType::QUEEN);
+        assert_eq!(Some(&expected), app.world().entity(pawn).get::<PieceMeta>());
+    }
+
+    #[test]
+    fn promoted_piece_does_not_promote_again_on_back_rank() {
+        // Bug reproduction:
+        // - Promote the white pawn on `a7` to a queen
+        // - `Kb2`
+        // - Move the queen from `a8` to `b8`, which starts a second promotion
+
+        let mut app = build_app("8/P7/8/8/8/8/8/k6K w - - 0 1");
+        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+        let king = app.world().resource::<PiecesMap>().at(Square::A1);
+        let promotion = Some(PieceType::QUEEN);
+        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+        app.update();
+        app.world_mut().trigger(MovePiece::new(king, Square::A1, Square::B2, None, false));
+        app.update();
+
+        app.world_mut().trigger(MovePiece::new(pawn, Square::A8, Square::B8, None, false));
+
+        app.update();
+
+        assert!(!app.world().entity(pawn).contains::<PromotingPiece>());
+        assert_eq!(pawn, app.world().resource::<PiecesMap>().at(Square::B8));
+    }
 }

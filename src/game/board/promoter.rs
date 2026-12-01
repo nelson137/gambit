@@ -115,6 +115,13 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
     }
 }
 
+/// When present, indicates that the piece is a pawn that was promoted.
+///
+/// The capture of the piece counts as the capture of a pawn, because a player's captures are the
+/// pieces that the opponent has lost from the set that it started with.
+#[derive(Component, Clone, Copy, Default)]
+pub struct PromotedPawn;
+
 #[derive(Component, Clone, Copy)]
 #[component(storage = "SparseSet")]
 pub struct PromotingPiece {
