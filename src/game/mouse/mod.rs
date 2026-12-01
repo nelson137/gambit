@@ -1,6 +1,6 @@
-use bevy::{prelude::*, ui::UiSystems};
+use bevy::{picking::PickingSystems, prelude::*, ui::UiSystems};
 
-use super::{board::PromoterSystems, menu::MenuState};
+use super::{board::is_promoting_piece, menu::MenuState};
 
 pub use self::handler::*;
 use self::position::*;
@@ -27,7 +27,10 @@ impl Plugin for MouseLogicPlugin {
             PreUpdate,
             (
                 update_mouse_board_square.after(UiSystems::Focus),
-                mouse_handler.after(PromoterSystems),
+                // A press during a promotion finishes the promotion, and is not for the board. The
+                // promotion is finished when picking delivers the press, so the mouse handler runs
+                // before that, while the piece is still being promoted.
+                mouse_handler.run_if(not(is_promoting_piece)).before(PickingSystems::Hover),
             )
                 .chain()
                 .run_if(in_state(MenuState::Game))

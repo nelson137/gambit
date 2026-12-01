@@ -1,9 +1,6 @@
-use bevy::{
-    feathers::cursor::EntityCursor,
-    prelude::*,
-    ui::{FocusPolicy, UiSystems},
-    window::SystemCursorIcon,
-};
+use std::iter;
+
+use bevy::{feathers::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
 
 use crate::{
     game::{board::MovePiece, consts::z},
@@ -16,21 +13,12 @@ pub struct PromotionPlugin;
 
 impl Plugin for PromotionPlugin {
     fn build(&self, app: &mut App) {
+        // Observers
+        app.add_observer(finish_promotion_on_press);
         // Systems
         app.add_systems(Update, promotion_ui_sizes);
-        app.add_systems(
-            PreUpdate,
-            promotion_click_handler
-                .pipe(promotion_result_handler)
-                .in_set(PromoterSystems)
-                .run_if(is_promoting_piece)
-                .after(UiSystems::Focus),
-        );
     }
 }
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, SystemSet)]
-pub struct PromoterSystems;
 
 #[derive(Component, Clone, Default)]
 pub struct PromotionUi(PieceColor);
@@ -85,8 +73,7 @@ fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
     bsn! {
         Name::new(format!("Promotion Button ({color}) ({typ})"))
         PromotionButton(typ)
-        Button
-        template_value(FocusPolicy::Block)
+        Node
         EntityCursor::System(SystemCursorIcon::Pointer)
         BackgroundColor(Color::WHITE)
         Children [
@@ -94,7 +81,6 @@ fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
                 Name::new(format!("Promotion Piece ({color}) ({typ})"))
                 ImageNode { image: asset_path }
                 Node { width: percent(100.0), height: percent(100.0) }
-                template_value(FocusPolicy::Pass)
             )
         ]
     }
@@ -108,9 +94,7 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
             (
                 Name::new(format!("Promotion Cancel Button ({color})"))
                 PromotionCancelButton
-                Button
                 BackgroundColor(CANCEL_BUTTON_BG_COLOR)
-                template_value(FocusPolicy::Block)
                 EntityCursor::System(SystemCursorIcon::Pointer)
                 Node {
                     justify_content: JustifyContent::Center,
@@ -230,43 +214,37 @@ fn promotion_ui_sizes(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum PromotionResult {
+enum PromotionResult {
     Promote(PieceType),
     Cancel,
 }
 
-pub fn promotion_click_handler(
-    q_buttons: Query<(&PromotionButton, &Interaction), Changed<Interaction>>,
-    q_cancel_buttons: Query<(&PromotionCancelButton, &Interaction), Changed<Interaction>>,
-    mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
-) -> Option<PromotionResult> {
-    if let Some((button, _)) = q_buttons.iter().find(|(_, i)| **i == Interaction::Pressed) {
-        mouse_buttons.reset_all();
-        return Some(PromotionResult::Promote(button.0));
-    }
-
-    if q_cancel_buttons.iter().any(|(_, i)| *i == Interaction::Pressed) {
-        mouse_buttons.reset_all();
-        return Some(PromotionResult::Cancel);
-    }
-
-    if mouse_buttons.just_pressed(MouseButton::Left) {
-        mouse_buttons.reset_all();
-        return Some(PromotionResult::Cancel);
-    }
-
-    None
-}
-
-pub fn promotion_result_handler(
-    In(promotion_result): In<Option<PromotionResult>>,
+/// Finish the promotion. Run when a pointer is pressed on any entity.
+///
+/// Promote the piece when the press is on a promotion button or on one of its descendants. Cancel
+/// the promotion when the press is anywhere else, including the cancel button.
+///
+/// Do nothing unless a piece is being promoted and the press is of the primary button. Stop the
+/// press from propagating, so that it finishes the promotion only once.
+fn finish_promotion_on_press(
+    mut press: On<Pointer<Press>>,
     mut commands: Commands,
     tiles_map: Res<TilesMap>,
-    q_promo: Single<(Entity, &PieceMeta, &PromotingPiece), Without<PromotionUi>>,
+    q_parents: Query<&ChildOf>,
+    q_buttons: Query<&PromotionButton>,
+    promo: Single<(Entity, &PieceMeta, &PromotingPiece)>,
 ) {
-    let Some(result) = promotion_result else { return };
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let (entity, &PieceMeta { color, .. }, &PromotingPiece { from_sq, to_sq, .. }) = *promo;
 
-    let (entity, &PieceMeta { color, .. }, &PromotingPiece { from_sq, to_sq, .. }) = *q_promo;
+    press.propagate(false);
+
+    let result = iter::once(press.entity)
+        .chain(q_parents.iter_ancestors(press.entity))
+        .find_map(|entity| q_buttons.get(entity).ok())
+        .map_or(PromotionResult::Cancel, |button| PromotionResult::Promote(button.0));
 
     trace!(?color, %from_sq, %to_sq, ?result, "Finish promotion");
 
