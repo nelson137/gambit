@@ -1,45 +1,86 @@
-use bevy::{ecs::entity::EntityHashSet, math::vec2, prelude::*, window::PrimaryWindow};
+use bevy::{camera::visibility::RenderLayers, ecs::entity::EntityHashSet, prelude::*};
 
 use super::state::InspectorState;
 
-pub(super) fn spawn_gizmo_camera(mut commands: Commands) {
-    commands
-        .spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::None, ..default() }));
+/// The render layer of the gizmos of the debug inspector.
+///
+/// Only the gizmo camera renders this layer, so the gizmos are drawn once.
+const GIZMO_LAYER: RenderLayers = RenderLayers::layer(1);
+
+/// The half size of the cross that marks a UI node without a size.
+const CROSS_HALF_SIZE: f32 = 6.0;
+
+/// The gizmos of the debug inspector.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub(super) struct InspectorGizmos;
+
+/// The camera that renders the gizmos of the debug inspector.
+#[derive(Component)]
+pub(super) struct GizmoCamera;
+
+/// Return the config of the gizmos of the debug inspector.
+pub(super) fn gizmo_config() -> GizmoConfig {
+    GizmoConfig {
+        line: GizmoLineConfig { width: 4.0, joints: GizmoLineJoint::Miter, ..default() },
+        render_layers: GIZMO_LAYER,
+        ..default()
+    }
 }
 
-pub(super) fn configure_gizmos(mut config_store: ResMut<GizmoConfigStore>) {
-    let config = config_store.config_mut::<DefaultGizmoConfigGroup>().0;
-    config.line.width = 4.0;
+pub(super) fn spawn_gizmo_camera(mut commands: Commands) {
+    commands.spawn((
+        GizmoCamera,
+        Camera2d,
+        // Render after the main camera, on top of the game UI that it renders
+        Camera { order: 1, clear_color: ClearColorConfig::None, ..default() },
+        GIZMO_LAYER,
+    ));
 }
 
 pub(super) fn draw_entity_hover_gizmo(
     mut drawn_entities: Local<EntityHashSet>,
     mut inspector_state: ResMut<InspectorState>,
-    win: Single<&Window, With<PrimaryWindow>>,
-    q_global_transf: Query<&UiGlobalTransform>,
-    q_computed_node: Query<&ComputedNode>,
-    mut gizmos: Gizmos,
+    camera: Single<(&Camera, &GlobalTransform), With<GizmoCamera>>,
+    q_nodes: Query<(&UiGlobalTransform, &ComputedNode)>,
+    mut gizmos: Gizmos<InspectorGizmos>,
 ) {
-    let half_res = vec2(win.resolution.width(), win.resolution.height());
+    let (camera, camera_transform) = *camera;
 
     drawn_entities.extend(inspector_state.panes_state.selected_entities.iter());
     drawn_entities.extend(inspector_state.panes_state.hierarchy_hover.take());
 
     for entity in drawn_entities.drain() {
-        let Ok(global_transf) = q_global_transf.get(entity) else { continue };
-        let Ok(computed_node) = q_computed_node.get(entity) else { continue };
-
-        let transl = global_transf.translation;
-        let inverse_scale_factor = computed_node.inverse_scale_factor();
-        let size = computed_node.size() * inverse_scale_factor;
-        let pos = vec2(transl.x - half_res.x, half_res.y - transl.y) * inverse_scale_factor;
+        let Ok((global_transform, computed_node)) = q_nodes.get(entity) else { continue };
+        let Some(rect) = node_world_rect(camera, camera_transform, global_transform, computed_node)
+        else {
+            continue;
+        };
 
         const GIZMO_COLOR: Srgba = Srgba::RED;
 
-        if size == Vec2::ZERO {
-            gizmos.circle_2d(pos, 1.0, GIZMO_COLOR);
+        if rect.size() == Vec2::ZERO {
+            gizmos.cross_2d(rect.center(), CROSS_HALF_SIZE, GIZMO_COLOR);
         } else {
-            gizmos.rect_2d(pos, size, GIZMO_COLOR);
+            gizmos.rect_2d(rect.center(), rect.size(), GIZMO_COLOR);
         }
     }
+}
+
+/// Return the rectangle of a UI node in the world space of the given camera.
+///
+/// Return `None` when the camera cannot convert the position of the node.
+fn node_world_rect(
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    global_transform: &UiGlobalTransform,
+    computed_node: &ComputedNode,
+) -> Option<Rect> {
+    // A node is laid out in physical pixels, and the viewport of a camera is in logical pixels
+    let inverse_scale_factor = computed_node.inverse_scale_factor();
+    let center = global_transform.translation * inverse_scale_factor;
+    let half_size = computed_node.size() * inverse_scale_factor / 2.0;
+
+    let min = camera.viewport_to_world_2d(camera_transform, center - half_size).ok()?;
+    let max = camera.viewport_to_world_2d(camera_transform, center + half_size).ok()?;
+    Some(Rect::from_corners(min, max))
 }
