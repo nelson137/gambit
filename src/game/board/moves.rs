@@ -42,6 +42,9 @@ pub fn move_piece(
 
     trace!(?color, ?typ, %from_sq, %to_sq, ?promotion, "Move piece");
 
+    // The move ends the drag of the piece, also when it only starts a promotion
+    commands.entity(entity).remove::<Dragging>();
+
     if let Some(promo_typ) = promotion {
         // Update the piece texture
         let new_asset_path = PieceMeta::new(color, promo_typ).asset_path();
@@ -56,7 +59,6 @@ pub fn move_piece(
     commands.queue(UpdatePieceState::new(color, from_sq, to_sq));
 
     // Move UI piece
-    commands.entity(entity).remove::<Dragging>();
     commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, animate));
 
     let is_capture = pieces_map.has(to_sq);

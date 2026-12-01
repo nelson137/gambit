@@ -412,7 +412,7 @@ impl DisableLastMove {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::board::{PieceColor, PieceType};
+    use crate::game::board::{PieceColor, PieceType, PromotingPiece};
 
     use super::*;
 
@@ -812,5 +812,28 @@ mod tests {
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A3));
         app.update();
         app.assert_piece_has_dragging(Square::A3);
+    }
+
+    #[test]
+    fn dragging_removed_on_move_that_starts_promotion() {
+        // Bug reproduction:
+        // - Start with a white pawn on `a7`
+        // - Drag it to `a8`, which starts the promotion
+        // - The pawn is still dragging, so the cursor stays on the grabbing cursor
+
+        let mut app = build_app();
+        let board = "8/P7/8/8/8/8/8/k6K w - - 0 1".parse().unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.update();
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
+        app.update();
+        app.assert_piece_has_dragging(Square::A7);
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A8));
+        app.update();
+
+        let pawn = app.pieces_map().at(Square::A7);
+        assert!(app.world().entity(pawn).contains::<PromotingPiece>());
+        assert_eq!(None, app.world().entity(pawn).get::<Dragging>());
     }
 }
