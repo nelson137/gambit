@@ -118,7 +118,7 @@ impl<'state, Pane> SplitPanel<'state, Pane> {
         let frame =
             Frame { inner_margin: Margin::ZERO, fill: ui.visuals().panel_fill, ..default() };
 
-        panel.frame(frame).default_size(self.default_width).show_inside(ui, |ui| {
+        panel.frame(frame).default_size(self.default_width).show(ui, |ui| {
             let mut panel_rect = ui.available_rect_before_wrap();
 
             ui.expand_to_include_rect(panel_rect);

@@ -1,7 +1,7 @@
 use std::iter;
 
 use bevy::{
-    feathers::cursor::{EntityCursor, OverrideCursor},
+    picking::cursor::{EntityCursor, OverrideCursor},
     prelude::*,
     window::SystemCursorIcon,
 };
@@ -61,11 +61,15 @@ pub fn promoters() -> impl SceneList {
                 flex_direction,
             }
             Children [
-                promoter_piece_button(color, PieceType::QUEEN),
-                promoter_piece_button(color, PieceType::KNIGHT),
-                promoter_piece_button(color, PieceType::ROOK),
-                promoter_piece_button(color, PieceType::BISHOP),
-                promoter_cancel_button(color),
+                @promoter_piece_button(color, PieceType::QUEEN)
+                --
+                @promoter_piece_button(color, PieceType::KNIGHT)
+                --
+                @promoter_piece_button(color, PieceType::ROOK)
+                --
+                @promoter_piece_button(color, PieceType::BISHOP)
+                --
+                @promoter_cancel_button(color)
             ]
         })
     })
@@ -80,11 +84,9 @@ fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
         Node
         BackgroundColor(Color::WHITE)
         Children [
-            (
-                Name::new(format!("Promotion Piece ({color}) ({typ})"))
-                ImageNode { image: asset_path }
-                Node { width: percent(100.0), height: percent(100.0) }
-            )
+            Name::new(format!("Promotion Piece ({color}) ({typ})"))
+            ImageNode { image: asset_path }
+            Node { width: percent(100.0), height: percent(100.0) }
         ]
     }
 }
@@ -94,23 +96,19 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
         Name::new(format!("Promotion Cancel Button Wrapper ({color})"))
         Node
         Children [
-            (
-                Name::new(format!("Promotion Cancel Button ({color})"))
-                PromotionCancelButton
-                BackgroundColor(CANCEL_BUTTON_BG_COLOR)
-                Node {
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    width: percent(100.0),
-                }
-                Children [
-                    (
-                        Text("x")
-                        normal_text_font(24.)
-                        TextColor(CANCEL_BUTTON_FG_COLOR)
-                    )
-                ]
-            )
+            Name::new(format!("Promotion Cancel Button ({color})"))
+            PromotionCancelButton
+            BackgroundColor(CANCEL_BUTTON_BG_COLOR)
+            Node {
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                width: percent(100.0),
+            }
+            Children [
+                Text("x")
+                @normal_text_font(24.)
+                TextColor(CANCEL_BUTTON_FG_COLOR)
+            ]
         ]
     }
 }
@@ -137,7 +135,7 @@ impl PromotingPiece {
 
 impl PromotingPiece {
     pub(super) fn on_add(
-        add: On<Add, Self>,
+        add: On<Add<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
         tiles_map: Res<TilesMap>,
@@ -171,7 +169,7 @@ impl PromotingPiece {
     }
 
     pub(super) fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         mut override_cursor: ResMut<OverrideCursor>,
         q_promoting: Query<&Self>,
         q_piece_meta: Query<&PieceMeta>,
@@ -243,7 +241,7 @@ enum PromotionResult {
 /// Do nothing unless a piece is being promoted and the press is of the primary button. Stop the
 /// press from propagating, so that it finishes the promotion only once.
 fn finish_promotion_on_press(
-    mut press: On<Pointer<Press>>,
+    mut press: On<PointerPress>,
     mut commands: Commands,
     tiles_map: Res<TilesMap>,
     q_parents: Query<&ChildOf>,

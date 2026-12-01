@@ -1,6 +1,6 @@
-use bevy::{color::palettes, feathers, prelude::*};
+use bevy::{feathers, prelude::*};
 
-use crate::game::consts::z;
+use crate::game::consts::{COLOR_BG, z};
 
 use self::{fen_input_menu::*, main_menu::*};
 
@@ -56,28 +56,107 @@ fn clear_initial_window_focus(
     }
 }
 
+/// Return the theme of the menus, which is the dark theme of feathers with the colors of the game.
+///
+/// A theme gives a color to a design token in two steps. Every design token, which is one visual
+/// aspect of one widget, is assigned a semantic token, which is a general class of color. Every
+/// semantic token is then given a color from a palette.
 fn create_theme() -> feathers::theme::ThemeProps {
-    let mut theme = feathers::dark_theme::create_dark_theme();
-    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG, BUTTON_COLOR_DEFAULT);
-    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_HOVER, BUTTON_COLOR_HOVER);
-    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_PRESSED, BUTTON_COLOR_PRESSED);
-    theme.color.insert(tokens::GAME_MENU_BG, MENU_COLOR);
-    theme.color.insert(tokens::GAME_MENU_DIM_LAYER_BG, Color::srgba(0.0, 0.0, 0.0, 0.7));
-    theme.color.insert(tokens::FEN_TEXT_INPUT_BORDER, Color::NONE);
-    theme.color.insert(tokens::FEN_TEXT_INPUT_BORDER_INVALID, palettes::css::RED.into());
-    theme
+    let mut props = feathers::dark_theme::create_dark_theme();
+
+    props.token_assignments.extend([
+        // Primary buttons take their own fill in place of the accent fill of feathers, which the
+        // checked controls and the text selection keep.
+        (feathers::tokens::BUTTON_PRIMARY_BG, tokens::semantic::FILL_PRIMARY_DEFAULT),
+        (feathers::tokens::BUTTON_PRIMARY_BG_HOVER, tokens::semantic::FILL_PRIMARY_HOVER),
+        (feathers::tokens::BUTTON_PRIMARY_BG_PRESSED, tokens::semantic::FILL_PRIMARY_PRESSED),
+        (tokens::theme::GAME_MENU_DIM_LAYER_BG, tokens::semantic::SURFACE_DIM_LAYER),
+        (tokens::theme::FEN_TEXT_INPUT_BORDER, feathers::tokens::semantic::FILL_NONE),
+        (tokens::theme::FEN_TEXT_INPUT_BORDER_INVALID, tokens::semantic::BORDER_INVALID),
+    ]);
+
+    props.semantic_base.extend([
+        // The body of a menu is the body of a feathers pane.
+        (feathers::tokens::semantic::SURFACE_PANE_BODY, COLOR_BG.with_alpha(0.975)),
+        (tokens::semantic::FILL_PRIMARY_DEFAULT, palette::GREEN),
+        (tokens::semantic::FILL_PRIMARY_HOVER, palette::GREEN_LIGHT),
+        (tokens::semantic::FILL_PRIMARY_PRESSED, palette::GREEN_LIGHTER),
+        (tokens::semantic::SURFACE_DIM_LAYER, feathers::palette::BLACK.with_alpha(0.7)),
+        (tokens::semantic::BORDER_INVALID, palette::RED),
+    ]);
+
+    props
+}
+
+/// The colors of the menus that are not in the palette of feathers.
+mod palette {
+    use bevy::{color::palettes, prelude::*};
+
+    /// `#7fa650`
+    pub const GREEN: Color = Color::srgb(
+        0x7f as f32 / u8::MAX as f32,
+        0xa6 as f32 / u8::MAX as f32,
+        0x50 as f32 / u8::MAX as f32,
+    );
+
+    /// `#8cb25f`
+    ///
+    /// 10% lighter than `GREEN`.
+    pub const GREEN_LIGHT: Color = Color::srgb(
+        0x8c as f32 / u8::MAX as f32,
+        0xb2 as f32 / u8::MAX as f32,
+        0x5f as f32 / u8::MAX as f32,
+    );
+
+    /// `#97ba6f`
+    ///
+    /// 10% lighter than `GREEN_LIGHT`.
+    pub const GREEN_LIGHTER: Color = Color::srgb(
+        0x97 as f32 / u8::MAX as f32,
+        0xba as f32 / u8::MAX as f32,
+        0x6f as f32 / u8::MAX as f32,
+    );
+
+    /// `#ff0000`
+    pub const RED: Color = Color::Srgba(palettes::css::RED);
 }
 
 mod tokens {
-    use bevy::feathers::theme::ThemeToken;
+    /// The design tokens of the menus. Each is one visual aspect of one widget.
+    pub mod theme {
+        use bevy::feathers::theme::ThemeToken;
 
-    pub const GAME_MENU_BG: ThemeToken = ThemeToken::new_static("gambit.menu.body.bg");
-    pub const GAME_MENU_DIM_LAYER_BG: ThemeToken =
-        ThemeToken::new_static("gambit.menu.dim_layer.bg");
-    pub const FEN_TEXT_INPUT_BORDER: ThemeToken =
-        ThemeToken::new_static("gambit.fen_text_input.border");
-    pub const FEN_TEXT_INPUT_BORDER_INVALID: ThemeToken =
-        ThemeToken::new_static("gambit.fen_text_input.border.invalid");
+        pub const GAME_MENU_DIM_LAYER_BG: ThemeToken =
+            ThemeToken::new_static("gambit.menu.dim_layer.bg");
+        pub const FEN_TEXT_INPUT_BORDER: ThemeToken =
+            ThemeToken::new_static("gambit.fen_text_input.border");
+        pub const FEN_TEXT_INPUT_BORDER_INVALID: ThemeToken =
+            ThemeToken::new_static("gambit.fen_text_input.border.invalid");
+    }
+
+    /// The semantic tokens of the menus, for the classes of color that feathers has no semantic
+    /// token for. Each is named for what the color is for, and not for a widget or a color.
+    pub mod semantic {
+        use bevy::feathers::theme::SemanticToken;
+
+        /// Fill of a control for the main action of a menu
+        pub const FILL_PRIMARY_DEFAULT: SemanticToken =
+            SemanticToken::new_static("gambit.fill.primary.default");
+        /// Primary fill when hovered
+        pub const FILL_PRIMARY_HOVER: SemanticToken =
+            SemanticToken::new_static("gambit.fill.primary.hover");
+        /// Primary fill when pressed
+        pub const FILL_PRIMARY_PRESSED: SemanticToken =
+            SemanticToken::new_static("gambit.fill.primary.pressed");
+
+        /// Layer that dims what is behind a menu
+        pub const SURFACE_DIM_LAYER: SemanticToken =
+            SemanticToken::new_static("gambit.surface.dim_layer");
+
+        /// Border of a control that holds an invalid value
+        pub const BORDER_INVALID: SemanticToken =
+            SemanticToken::new_static("gambit.border.invalid");
+    }
 }
 
 /// Return a button of the primary variant with the given caption.
@@ -92,7 +171,7 @@ fn primary_button(caption: impl Into<String>) -> impl Scene {
             @caption: bsn! { Text(caption) feathers::theme::ThemedText },
             @variant: feathers::controls::ButtonVariant::Primary,
         }
-        feathers::theme::ThemeBackgroundColor({ feathers::tokens::BUTTON_PRIMARY_BG })
+        feathers::theme::ThemeBackgroundColor(feathers::tokens::BUTTON_PRIMARY_BG)
     }
 }
 
@@ -109,7 +188,7 @@ fn menu_dim_layer(menu_state: MenuState) -> impl Scene {
         GameMenuDimLayer
         DespawnOnExit<MenuState>(menu_state)
         bevy::input_focus::tab_navigation::TabGroup
-        feathers::theme::ThemeBackgroundColor({ tokens::GAME_MENU_DIM_LAYER_BG })
+        feathers::theme::ThemeBackgroundColor(tokens::theme::GAME_MENU_DIM_LAYER_BG)
         GlobalZIndex(z::G_MENU)
         Node {
             position_type: PositionType::Absolute,

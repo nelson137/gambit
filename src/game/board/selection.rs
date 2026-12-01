@@ -253,13 +253,13 @@ struct LastMove;
 pub(super) struct ShowingIndicator;
 
 impl ShowingIndicator {
-    pub(super) fn on_add(add: On<Add, Self>, mut q_vis: Query<&mut Visibility>) {
+    pub(super) fn on_add(add: On<Add<Self>>, mut q_vis: Query<&mut Visibility>) {
         if let Ok(mut vis) = q_vis.get_mut(add.entity) {
             *vis = Visibility::Visible;
         }
     }
 
-    pub(super) fn on_remove(remove: On<Remove, Self>, mut q_vis: Query<&mut Visibility>) {
+    pub(super) fn on_remove(remove: On<Remove<Self>>, mut q_vis: Query<&mut Visibility>) {
         if let Ok(mut vis) = q_vis.get_mut(remove.entity) {
             *vis = Visibility::Hidden;
         }

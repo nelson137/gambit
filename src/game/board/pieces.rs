@@ -4,7 +4,7 @@ use std::{
     ops::Not,
 };
 
-use bevy::{feathers::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
+use bevy::{picking::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
 use chess::{Piece, Rank};
 
 use crate::game::{LoadGame, consts::z};
@@ -202,10 +202,10 @@ pub(super) fn spawn_pieces_on_load_game(
 
         let piece_entity = commands
             .spawn_scene(bsn! {
-                ChildOf({ tile })
+                ChildOf(tile)
                 Name::new(format!("Piece ({} {}) ({square})", info.color, info.typ))
-                template_value(info)
-                template_value(square)
+                info
+                square
                 ImageNode { image: { info.asset_path() } }
                 Node {
                     position_type: PositionType::Absolute,
@@ -300,7 +300,7 @@ fn animation_layer() -> impl Scene {
         AnimationLayer
         GlobalZIndex(z::G_PIECE_MOVE)
         // The layer covers the whole window, so it must not take the pointer from what is below it
-        template_value(Pickable::IGNORE)
+        Pickable::IGNORE
         Node {
             top: px(0),
             left: px(0),
@@ -403,7 +403,7 @@ impl Animating {
 
 impl Animating {
     pub(super) fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         mut commands: Commands,
         q_animating: Query<&Self>,
         mut q_node: Query<&mut Node>,

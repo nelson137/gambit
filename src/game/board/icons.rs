@@ -54,7 +54,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
     let winner = commands
         .spawn_scene(bsn! {
             #WinnerIcon
-            template_value(EndGameIcon::Winner)
+            EndGameIcon::Winner
             ImageNode { image: "images/checkmate/winner.png" }
         })
         .id();
@@ -62,7 +62,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
     let loser_black = commands
         .spawn_scene(bsn! {
             #BlackLoserIcon
-            template_value(EndGameIcon::LoserBlack)
+            EndGameIcon::LoserBlack
             ImageNode { image: "images/checkmate/loser-black.png" }
         })
         .id();
@@ -70,7 +70,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
     let loser_white = commands
         .spawn_scene(bsn! {
             #WhiteLoserIcon
-            template_value(EndGameIcon::LoserWhite)
+            EndGameIcon::LoserWhite
             ImageNode { image: "images/checkmate/loser-white.png" }
         })
         .id();
@@ -78,7 +78,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
     let draw_black = commands
         .spawn_scene(bsn! {
             #BlackDrawIcon
-            template_value(EndGameIcon::DrawBlack)
+            EndGameIcon::DrawBlack
             ImageNode { image: "images/draw/draw-black.png" }
         })
         .id();
@@ -86,7 +86,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
     let draw_white = commands
         .spawn_scene(bsn! {
             #WhiteDrawIcon
-            template_value(EndGameIcon::DrawWhite)
+            EndGameIcon::DrawWhite
             ImageNode { image: "images/draw/draw-white.png" }
         })
         .id();

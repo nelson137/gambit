@@ -22,14 +22,14 @@ pub struct EvaluationUpdate(pub f32);
 pub fn eval_bar_spacer_top() -> impl Scene {
     bsn! {
         #EvaluationBarSpacerTop
-        eval_bar_spacer()
+        @eval_bar_spacer()
     }
 }
 
 pub fn eval_bar_spacer_bottom() -> impl Scene {
     bsn! {
         #EvaluationBarSpacerBottom
-        eval_bar_spacer()
+        @eval_bar_spacer()
     }
 }
 
@@ -50,17 +50,15 @@ pub fn eval_bar() -> impl Scene {
         }
         BackgroundColor(Color::srgb_u8(0x40, 0x3d, 0x39))
         Children [
-            (
-                #EvaluationBar
-                EvaluationBar
-                BackgroundColor(Color::WHITE)
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(0.0),
-                    width: percent(100.0),
-                    height: percent(50.0),
-                }
-            )
+            #EvaluationBar
+            EvaluationBar
+            BackgroundColor(Color::WHITE)
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(0.0),
+                width: percent(100.0),
+                height: percent(50.0),
+            }
         ]
     }
 }

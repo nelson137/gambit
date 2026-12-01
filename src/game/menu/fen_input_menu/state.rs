@@ -8,8 +8,8 @@ use bevy::prelude::*;
 
 use crate::game::consts;
 
-const DEFAULT_HALFMOVE_CLOCK: u8 = 0;
-const DEFAULT_FULLMOVE_COUNT: u16 = 1;
+pub(super) const DEFAULT_HALFMOVE_CLOCK: u8 = 0;
+pub(super) const DEFAULT_FULLMOVE_COUNT: u16 = 1;
 
 const MAX_HALFMOVE_CLOCK: u8 = u8::MAX;
 const MAX_FULLMOVE_COUNT: u16 = u16::MAX;

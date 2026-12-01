@@ -19,7 +19,7 @@ impl Hint {
     ///
     /// Warn when the hint has no `Square`.
     pub(super) fn on_add(
-        add: On<Add, Self>,
+        add: On<Add<Self>>,
         q_data: Query<(&Square, &Hint)>,
         mut hints_map: ResMut<TileHintsMap>,
     ) {
@@ -44,7 +44,7 @@ impl Hint {
     ///
     /// Do nothing when the map has no entry for the square. Warn when the hint has no `Square`.
     pub(super) fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         q_data: Query<(&Square, &Hint)>,
         mut hints_map: ResMut<TileHintsMap>,
     ) {
@@ -119,49 +119,44 @@ impl TileHints {
 
 pub(super) fn hints(square: Square) -> impl SceneList {
     bsn_list! {
-        (
-            Name::new(format!("Move Hint ({square})"))
-            template_value(Hint::Move)
-            template_value(square)
-            Visibility::Hidden
-            ZIndex(z::MOVE_HINT)
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(0.0),
-                left: px(0.0),
-                width: percent(100.0),
-                height: percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-            }
-            on(super::EnableHint::handle)
-            on(super::ShowingIndicator::on_add)
-            on(super::ShowingIndicator::on_remove)
-            Children [
-                (
-                    ImageNode { image: "images/hints/move.png" }
-                    Node { width: percent(100.0 / 3.0), height: percent(100.0 / 3.0) }
-                )
-            ]
-        ),
-        (
-            Name::new(format!("Capture Hint ({square})"))
-            template_value(Hint::Capture)
-            template_value(square)
-            Visibility::Hidden
-            ZIndex(z::MOVE_HINT)
-            ImageNode { image: "images/hints/capture.png" }
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(0.0),
-                left: px(0.0),
-                width: percent(100.0),
-                height: percent(100.0),
-            }
-            on(super::EnableHint::handle)
-            on(super::ShowingIndicator::on_add)
-            on(super::ShowingIndicator::on_remove)
-        ),
+        Name::new(format!("Move Hint ({square})"))
+        Hint::Move
+        square
+        Visibility::Hidden
+        ZIndex(z::MOVE_HINT)
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(0.0),
+            left: px(0.0),
+            width: percent(100.0),
+            height: percent(100.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+        }
+        on(super::EnableHint::handle)
+        on(super::ShowingIndicator::on_add)
+        on(super::ShowingIndicator::on_remove)
+        Children [
+            ImageNode { image: "images/hints/move.png" }
+            Node { width: percent(100.0 / 3.0), height: percent(100.0 / 3.0) }
+        ]
+        --
+        Name::new(format!("Capture Hint ({square})"))
+        Hint::Capture
+        square
+        Visibility::Hidden
+        ZIndex(z::MOVE_HINT)
+        ImageNode { image: "images/hints/capture.png" }
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(0.0),
+            left: px(0.0),
+            width: percent(100.0),
+            height: percent(100.0),
+        }
+        on(super::EnableHint::handle)
+        on(super::ShowingIndicator::on_add)
+        on(super::ShowingIndicator::on_remove)
     }
 }
 

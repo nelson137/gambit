@@ -1,5 +1,5 @@
 use bevy::{
-    feathers::cursor::{EntityCursor, OverrideCursor},
+    picking::cursor::{EntityCursor, OverrideCursor},
     prelude::*,
     window::{CursorLeft, PrimaryWindow, SystemCursorIcon},
 };
@@ -50,7 +50,7 @@ pub(super) fn drag_container() -> impl Scene {
         Node
         GlobalZIndex(z::G_PIECE_MOVE)
         // The container follows the cursor, so it must not take the pointer from what is below it
-        template_value(Pickable::IGNORE)
+        Pickable::IGNORE
     }
 }
 
@@ -80,7 +80,7 @@ pub struct Dragging {
 
 impl Dragging {
     pub fn on_add(
-        add: On<Add, Self>,
+        add: On<Add<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
         drag_container: Single<Entity, With<DragContainer>>,
@@ -92,7 +92,7 @@ impl Dragging {
     }
 
     pub fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
         tiles_map: Res<TilesMap>,

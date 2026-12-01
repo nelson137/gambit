@@ -143,9 +143,9 @@ impl TestBed {
     ///
     /// The UI and feathers plugins are left out, so no font is ever applied to an `EditableText`.
     /// Adding those two is not enough: they depend on more plugins in turn, such as picking,
-    /// windowing and shaders. Every text layout stays empty, and layout-based cursor and selection
-    /// operations such as `select_all` do not work. Set a value with `set_editable_text_value`,
-    /// which does not depend on the layout.
+    /// windowing and shaders. The text falls back to the sans-serif family instead, which is mapped
+    /// to the default font here. Without that mapping every text layout stays empty, and
+    /// layout-based cursor and selection operations such as `select_all` do not work.
     fn new() -> Self {
         let mut app = App::new();
         app.add_plugins(bevy::app::TaskPoolPlugin::default());
@@ -158,8 +158,17 @@ impl TestBed {
         app.add_plugins(bevy::input_focus::InputFocusPlugin);
         app.add_plugins(bevy::input_focus::InputDispatchPlugin);
         app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin);
+        // Tab navigation skips a control that is hidden, and a control only becomes visible once
+        // the visibility plugin propagates its visibility. That plugin reads the mesh assets.
+        app.add_plugins(bevy::mesh::MeshPlugin);
+        app.add_plugins(bevy::camera::visibility::VisibilityPlugin);
         app.add_plugins(FenInputMenuPlugin);
         app.init_state::<MenuState>();
+
+        // A number input reads the theme and the units registry when it spawns. In the game the
+        // menu UI plugin adds the theme and the feathers plugins add the units registry.
+        app.insert_resource(feathers::theme::UiTheme(create_theme()));
+        app.init_resource::<feathers::controls::UnitsRegistry>();
 
         // A key press goes to the control that has focus by way of the primary window.
         app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -174,6 +183,13 @@ impl TestBed {
         // spawns it.
         let mut test_bed = Self { app };
         test_bed.update(1);
+
+        // Map the sans-serif family to the default font, which the first update loads. A number
+        // input writes its own value by selecting all of its text and inserting the new value, and
+        // the selection depends on the text layout.
+        let mut font_cx = test_bed.app.world_mut().resource_mut::<text::FontCx>();
+        font_cx.set_sans_serif_family("Fira Mono").unwrap();
+
         test_bed.enter_fen_input_menu();
         test_bed
     }
@@ -212,7 +228,7 @@ impl TestBed {
             Query<Entity, With<text::EditableText>>,
         )>::new(world);
         let (input_children, q_editable) = state.get(world).unwrap();
-        q_editable.iter_many(*input_children).next().unwrap()
+        q_editable.iter_many(*input_children).matched().next().unwrap()
     }
 
     /// Return the value of a number input.
@@ -222,11 +238,18 @@ impl TestBed {
         editable.get::<text::EditableText>().unwrap().value().to_string()
     }
 
+    /// Focus a number input, and run two frames so that it can show a count that the focus change
+    /// commits.
+    ///
+    /// The first frame reports the lost focus of the control that had it. When that control is the
+    /// FEN text input, the report commits its value, which sets the value of the number input. The
+    /// number input may only write that value to its text input in the second frame, where it would
+    /// replace a value that is typed after the first.
     fn element_focus_number_input<M: Component>(&mut self) {
         let editable = self.element_number_input_editable::<M>();
         let world = self.app.world_mut();
         world.resource_mut::<InputFocus>().set(editable, FocusCause::Pressed);
-        self.update(1);
+        self.update(2);
     }
 
     /// Focus a number input and replace its value, without blurring it.
@@ -389,7 +412,7 @@ impl TestBed {
     fn get_fen_input_border_color(&mut self) -> Color {
         let container = self.element_mut::<FenTextInputContainer>();
         let token = &container.get::<feathers::theme::ThemeBorderColor>().unwrap().0;
-        *create_theme().color.get(token).unwrap()
+        create_theme().color(token)
     }
 
     #[track_caller]
@@ -473,7 +496,8 @@ impl TestBed {
             Query<(Entity, &EnPassantMenuOption)>,
         )>::new(world);
         let (popup_children, q_options) = state.get(world).unwrap();
-        let target = q_options.iter_many(*popup_children).find(|o| o.1.0 == file).unwrap();
+        let mut options = q_options.iter_many(*popup_children).matched();
+        let target = options.find(|o| o.1.0 == file).unwrap();
         world.entity_mut(target.0).trigger(|entity| Activate { entity });
         self.update(1);
     }
@@ -2012,6 +2036,34 @@ mod halfmove_clock {
     }
 
     #[test]
+    fn sets_value_of_number_input() {
+        let mut test_bed = TestBed::new();
+
+        // A click on the number input makes it show its value again, so every change of the
+        // halfmove clock has to set that value.
+        //
+        // A label, the expected halfmove clock after the edit, then a closure that applies the
+        // edit.
+        let cases: [(&str, u8, fn(&mut TestBed)); 3] = [
+            ("FEN text input blur", 5, |t| t.commit_fen_input_value(NON_DEFAULT_FEN)),
+            ("number input blur", 7, |t| t.commit_halfmove_clock("7")),
+            ("number input Enter, capped", u8::MAX, |t| {
+                t.type_halfmove_clock("999");
+                t.press_enter();
+            }),
+        ];
+
+        for (case, expected, act) in cases {
+            act(&mut test_bed);
+
+            let number_input = test_bed.element_mut::<HalfmoveClockNumberInput>();
+            let value = number_input.get::<feathers::controls::NumberInputValue>().copied();
+            let expected = feathers::controls::NumberInputValue::I64(expected.into());
+            assert_eq!(Some(expected), value, "case: {case}");
+        }
+    }
+
+    #[test]
     fn ignores_unchanged_blur() {
         let mut test_bed = TestBed::new();
 
@@ -2246,6 +2298,34 @@ mod fullmove_count {
             assert_eq!(expected, test_bed.get_state().fullmove_count(), "case: {case}");
             assert_eq!(expected.to_string(), test_bed.get_fullmove_count(), "case: {case}");
             assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
+        }
+    }
+
+    #[test]
+    fn sets_value_of_number_input() {
+        let mut test_bed = TestBed::new();
+
+        // A click on the number input makes it show its value again, so every change of the
+        // fullmove count has to set that value.
+        //
+        // A label, the expected fullmove count after the edit, then a closure that applies the
+        // edit.
+        let cases: [(&str, u16, fn(&mut TestBed)); 3] = [
+            ("FEN text input blur", 10, |t| t.commit_fen_input_value(NON_DEFAULT_FEN)),
+            ("number input blur", 20, |t| t.commit_fullmove_count("20")),
+            ("number input Enter, capped", u16::MAX, |t| {
+                t.type_fullmove_count("99999");
+                t.press_enter();
+            }),
+        ];
+
+        for (case, expected, act) in cases {
+            act(&mut test_bed);
+
+            let number_input = test_bed.element_mut::<FullmoveCountNumberInput>();
+            let value = number_input.get::<feathers::controls::NumberInputValue>().copied();
+            let expected = feathers::controls::NumberInputValue::I64(expected.into());
+            assert_eq!(Some(expected), value, "case: {case}");
         }
     }
 

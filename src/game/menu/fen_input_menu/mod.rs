@@ -59,14 +59,15 @@ struct FenTextInput;
 struct FenTextInputInvalid;
 
 impl FenTextInputInvalid {
-    fn on_add(add: On<Add, Self>, mut commands: Commands) {
+    fn on_add(add: On<Add<Self>>, mut commands: Commands) {
         let border_color =
-            feathers::theme::ThemeBorderColor(super::tokens::FEN_TEXT_INPUT_BORDER_INVALID);
+            feathers::theme::ThemeBorderColor(super::tokens::theme::FEN_TEXT_INPUT_BORDER_INVALID);
         commands.entity(add.entity).insert(border_color);
     }
 
-    fn on_remove(remove: On<Remove, Self>, mut commands: Commands) {
-        let border_color = feathers::theme::ThemeBorderColor(super::tokens::FEN_TEXT_INPUT_BORDER);
+    fn on_remove(remove: On<Remove<Self>>, mut commands: Commands) {
+        let border_color =
+            feathers::theme::ThemeBorderColor(super::tokens::theme::FEN_TEXT_INPUT_BORDER);
         // The container is already gone when the removal comes from the menu being despawned.
         commands.entity(remove.entity).try_insert(border_color);
     }
@@ -430,7 +431,7 @@ impl FenInputMenuControls<'_, '_> {
     /// The value is that of the text input that is a child of the number input.
     fn number_input_value(&self, number_input: Entity) -> String {
         let children = self.q_children.get(number_input).unwrap();
-        let editable_text = self.q_editable_text.iter_many(children).next().unwrap();
+        let editable_text = self.q_editable_text.iter_many(children).matched().next().unwrap();
         editable_text.value().to_string()
     }
 
@@ -465,28 +466,17 @@ impl FenInputMenuControls<'_, '_> {
     }
 
     fn set_halfmove_clock(&mut self, halfmoves: u8) {
-        self.set_number_input_value(
-            self.q_halfmove_number_input.single().unwrap(),
-            format!("{halfmoves}"),
-        );
+        self.set_number_input_value(self.q_halfmove_number_input.single().unwrap(), halfmoves as _);
     }
 
     fn set_fullmove_count(&mut self, fullmoves: u16) {
-        self.set_number_input_value(
-            self.q_fullmove_number_input.single().unwrap(),
-            format!("{fullmoves}"),
-        );
+        self.set_number_input_value(self.q_fullmove_number_input.single().unwrap(), fullmoves as _);
     }
 
-    fn set_number_input_value(&mut self, entity: Entity, value: String) {
-        self.commands.queue(move |world: &mut World| {
-            let entity = {
-                let children = world.entity(entity).get::<Children>().unwrap();
-                let has_editable = |c: &Entity| world.entity(*c).contains::<text::EditableText>();
-                children.iter().find(has_editable).unwrap()
-            };
-            set_editable_text_value(world, entity, &value);
-        });
+    /// Set the value of the given number input.
+    fn set_number_input_value(&mut self, number_input: Entity, value: i64) {
+        let input_value = feathers::controls::NumberInputValue::I64(value);
+        self.commands.entity(number_input).insert(input_value);
     }
 }
 
@@ -559,9 +549,9 @@ fn reset_fen_input_menu(mut state: ResMut<FenInputMenuState>, mut controls: FenI
 /// Return the FEN input menu on its dim layer, which lasts while the menu state is `FenInput`.
 fn menu() -> impl Scene {
     bsn! {
-        super::menu_dim_layer(MenuState::FenInput)
+        @super::menu_dim_layer(MenuState::FenInput)
         Children [
-            ui(),
+            @ui()
         ]
     }
 }
@@ -570,46 +560,44 @@ fn ui() -> impl Scene {
     bsn! {
         #FenInputMenu
         FenInputMenu
-        feathers::containers::pane()
+        @feathers::containers::pane()
         Children [
-            (
-                feathers::containers::pane_body()
-                feathers::theme::ThemeBackgroundColor({ super::tokens::GAME_MENU_BG })
+            @feathers::containers::pane_body()
+            Node {
+                padding: UiRect::all(vh(3)),
+                border_radius: {
+                    feathers::rounded_corners::RoundedCorners::All.to_border_radius(12.0)
+                },
+            }
+            Children [
+                Text("Load Game")
+                @text_font(FontSize::Vh(4.), GameFontWeight::Bold)
+                text::LineHeight::RelativeToFont(1.)
+                --
+                @feathers::controls::FeathersMenuDivider
+                --
                 Node {
-                    padding: { UiRect::all(vh(3)) },
-                    border_radius: {
-                        feathers::rounded_corners::RoundedCorners::All.to_border_radius(12.0)
-                    },
+                    width: percent(100),
+                    margin: { vh(2).top() },
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Stretch,
+                    row_gap: vh(2),
                 }
                 Children [
-                    (
-                        Text("Load Game")
-                        text_font(FontSize::Vh(4.), GameFontWeight::Bold)
-                        template_value(text::LineHeight::RelativeToFont(1.))
-                    ),
-                    (
-                        @feathers::controls::FeathersMenuDivider
-                    ),
-                    (
-                        Node {
-                            width: percent(100),
-                            margin: { vh(2).top() },
-                            display: Display::Flex,
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Stretch,
-                            row_gap: vh(2),
-                        }
-                        Children [
-                            ui_row_fen(),
-                            ui_row_side_to_move(),
-                            ui_row_en_passant(),
-                            ui_row_castle_rights(),
-                            ui_row_counts(),
-                            ui_row_action_buttons(),
-                        ]
-                    ),
+                    @ui_row_fen()
+                    --
+                    @ui_row_side_to_move()
+                    --
+                    @ui_row_en_passant()
+                    --
+                    @ui_row_castle_rights()
+                    --
+                    @ui_row_counts()
+                    --
+                    @ui_row_action_buttons()
                 ]
-            ),
+            ]
         ]
     }
 }
@@ -622,26 +610,21 @@ fn ui_row_fen() -> impl Scene {
             align_items: AlignItems::Center,
         }
         Children [
-            (
-                feathers::display::label("FEN:")
-                Node { margin: { item_gap().right() } }
-            ),
-            (
-                FenTextInputContainer
-                @feathers::controls::FeathersTextInputContainer
-                Node { border: { px(1).all() } }
-                feathers::theme::ThemeBorderColor({ super::tokens::FEN_TEXT_INPUT_BORDER })
-                Children [
-                    (
-                        FenTextInput
-                        bevy::input_focus::AutoFocus
-                        @feathers::controls::FeathersTextInput { @visible_width: 70_f32 }
-                        on(on_fen_text_edit_change)
-                        on(on_fen_text_input_enter)
-                        on(on_fen_text_input_focus_lost)
-                    ),
-                ]
-            ),
+            @feathers::display::label("FEN:")
+            Node { margin: { item_gap().right() } }
+            --
+            FenTextInputContainer
+            @feathers::controls::FeathersTextInputContainer
+            Node { border: { px(1).all() } }
+            feathers::theme::ThemeBorderColor({ super::tokens::theme::FEN_TEXT_INPUT_BORDER })
+            Children [
+                FenTextInput
+                bevy::input_focus::AutoFocus
+                @feathers::controls::FeathersTextInput { @visible_width: 70_f32 }
+                on(on_fen_text_edit_change)
+                on(on_fen_text_input_enter)
+                on(on_fen_text_input_focus_lost)
+            ]
         ]
     }
 }
@@ -736,37 +719,31 @@ fn ui_row_side_to_move() -> impl Scene {
             align_items: AlignItems::Center,
         }
         Children [
-            (
-                feathers::display::label("Side to move:")
-                Node { margin: { item_gap().right() } }
-            ),
-            (
-                SideToMoveRadioGroup
-                ui_widgets::RadioGroup
-                on(ui_widgets::radio_self_update)
-                on(on_side_to_move_change)
-                Node {
-                    display: Display::Flex,
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: item_gap(),
+            @feathers::display::label("Side to move:")
+            Node { margin: { item_gap().right() } }
+            --
+            SideToMoveRadioGroup
+            ui_widgets::RadioGroup
+            on(ui_widgets::radio_self_update)
+            on(on_side_to_move_change)
+            Node {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: item_gap(),
+            }
+            Children [
+                SideToMoveRadioButtonWhite
+                @feathers::controls::FeathersRadio {
+                    @caption: bsn! { Text("White") feathers::theme::ThemedText }
                 }
-                Children [
-                    (
-                        SideToMoveRadioButtonWhite
-                        @feathers::controls::FeathersRadio {
-                            @caption: bsn! { Text("White") feathers::theme::ThemedText }
-                        }
-                        ui::Checked
-                    ),
-                    (
-                        SideToMoveRadioButtonBlack
-                        @feathers::controls::FeathersRadio {
-                            @caption: bsn! { Text("Black") feathers::theme::ThemedText }
-                        }
-                    ),
-                ]
-            ),
+                ui::Checked
+                --
+                SideToMoveRadioButtonBlack
+                @feathers::controls::FeathersRadio {
+                    @caption: bsn! { Text("Black") feathers::theme::ThemedText }
+                }
+            ]
         ]
     }
 }
@@ -813,55 +790,50 @@ fn ui_row_en_passant() -> impl Scene {
             align_items: AlignItems::Center,
         }
         Children [
-            (
-                feathers::display::label("En Passant:")
-                Node { margin: { item_gap().right() } }
-            ),
-
-            (
-                EnPassantCheckbox
-                @feathers::controls::FeathersCheckbox
-                on(ui_widgets::checkbox_self_update)
-                on(on_en_passant_checkbox_change)
-            ),
-
-            (
-                EnPassantMenu
-                @feathers::controls::FeathersMenu
-                Visibility::Hidden
-                Children [
-                    (
-                        EnPassantMenuButton
-                        @feathers::controls::FeathersMenuButton {
-                            @caption: bsn! { Text("File") feathers::theme::ThemedText }
-                        }
-                        Node { margin: { item_gap().left() } }
-                        TabIndex(-1)
-                    ),
-
-                    (
-                        EnPassantMenuPopup
-                        @feathers::controls::FeathersMenuPopup
-                        Children [
-                            file_button(chess::File::A),
-                            file_button(chess::File::B),
-                            file_button(chess::File::C),
-                            file_button(chess::File::D),
-                            file_button(chess::File::E),
-                            file_button(chess::File::F),
-                            file_button(chess::File::G),
-                            file_button(chess::File::H),
-                        ]
-                    ),
-                ]
-            ),
-
-            (
-                EnPassantFileLabel
-                feathers::display::label_dim("A")
+            @feathers::display::label("En Passant:")
+            Node { margin: { item_gap().right() } }
+            --
+            EnPassantCheckbox
+            @feathers::controls::FeathersCheckbox
+            on(ui_widgets::checkbox_self_update)
+            on(on_en_passant_checkbox_change)
+            --
+            EnPassantMenu
+            @feathers::controls::FeathersMenu
+            Visibility::Hidden
+            Children [
+                EnPassantMenuButton
+                @feathers::controls::FeathersMenuButton {
+                    @caption: bsn! { Text("File") feathers::theme::ThemedText }
+                }
                 Node { margin: { item_gap().left() } }
-                Visibility::Hidden
-            ),
+                TabIndex(-1)
+                --
+                EnPassantMenuPopup
+                @feathers::controls::FeathersMenuPopup
+                Children [
+                    @file_button(chess::File::A)
+                    --
+                    @file_button(chess::File::B)
+                    --
+                    @file_button(chess::File::C)
+                    --
+                    @file_button(chess::File::D)
+                    --
+                    @file_button(chess::File::E)
+                    --
+                    @file_button(chess::File::F)
+                    --
+                    @file_button(chess::File::G)
+                    --
+                    @file_button(chess::File::H)
+                ]
+            ]
+            --
+            EnPassantFileLabel
+            @feathers::display::label_dim("A")
+            Node { margin: { item_gap().left() } }
+            Visibility::Hidden
         ]
     }
 }
@@ -894,51 +866,45 @@ fn ui_row_castle_rights() -> impl Scene {
                 row_gap: vh(0.5),
             }
             Children [
-                (
-                    feathers::display::label(label)
-                ),
+                @feathers::display::label(label)
+                --
+                kingside_marker
+                @feathers::controls::FeathersCheckbox {
+                    @caption: bsn! { Text("Kingside (O-O)") feathers::theme::ThemedText },
+                }
+                ui::Checked
+                on(ui_widgets::checkbox_self_update)
+                on(move |change: On<ui_widgets::ValueChange<bool>>,
+                         mut state: ResMut<FenInputMenuState>,
+                         mut controls: FenInputMenuControls| {
+                    controls.commit_fen(&mut state);
 
-                (
-                    template_value(kingside_marker)
-                    @feathers::controls::FeathersCheckbox {
-                        @caption: bsn! { Text("Kingside (O-O)") feathers::theme::ThemedText },
+                    if change.value {
+                        state.add_castle_rights(color, chess::CastleRights::KingSide);
+                    } else {
+                        state.remove_castle_rights(color, chess::CastleRights::KingSide);
                     }
-                    ui::Checked
-                    on(ui_widgets::checkbox_self_update)
-                    on(move |change: On<ui_widgets::ValueChange<bool>>,
-                             mut state: ResMut<FenInputMenuState>,
-                             mut controls: FenInputMenuControls| {
-                        controls.commit_fen(&mut state);
+                    controls.show_state(&state);
+                })
+                --
+                queenside_marker
+                @feathers::controls::FeathersCheckbox {
+                    @caption: bsn! { Text("Queenside (O-O-O)") feathers::theme::ThemedText },
+                }
+                ui::Checked
+                on(ui_widgets::checkbox_self_update)
+                on(move |change: On<ui_widgets::ValueChange<bool>>,
+                         mut state: ResMut<FenInputMenuState>,
+                         mut controls: FenInputMenuControls| {
+                    controls.commit_fen(&mut state);
 
-                        if change.value {
-                            state.add_castle_rights(color, chess::CastleRights::KingSide);
-                        } else {
-                            state.remove_castle_rights(color, chess::CastleRights::KingSide);
-                        }
-                        controls.show_state(&state);
-                    })
-                ),
-
-                (
-                    template_value(queenside_marker)
-                    @feathers::controls::FeathersCheckbox {
-                        @caption: bsn! { Text("Queenside (O-O-O)") feathers::theme::ThemedText },
+                    if change.value {
+                        state.add_castle_rights(color, chess::CastleRights::QueenSide);
+                    } else {
+                        state.remove_castle_rights(color, chess::CastleRights::QueenSide);
                     }
-                    ui::Checked
-                    on(ui_widgets::checkbox_self_update)
-                    on(move |change: On<ui_widgets::ValueChange<bool>>,
-                             mut state: ResMut<FenInputMenuState>,
-                             mut controls: FenInputMenuControls| {
-                        controls.commit_fen(&mut state);
-
-                        if change.value {
-                            state.add_castle_rights(color, chess::CastleRights::QueenSide);
-                        } else {
-                            state.remove_castle_rights(color, chess::CastleRights::QueenSide);
-                        }
-                        controls.show_state(&state);
-                    })
-                ),
+                    controls.show_state(&state);
+                })
             ]
         }
     }
@@ -951,18 +917,19 @@ fn ui_row_castle_rights() -> impl Scene {
             column_gap: column_gap(),
         }
         Children [
-            ui_castle_rights_section(
+            @ui_castle_rights_section(
                 chess::Color::White,
                 "White Castle Rights:",
                 CastleRightsWhiteKingsideCheckbox,
                 CastleRightsWhiteQueensideCheckbox,
-            ),
-            ui_castle_rights_section(
+            )
+            --
+            @ui_castle_rights_section(
                 chess::Color::Black,
                 "Black Castle Rights:",
                 CastleRightsBlackKingsideCheckbox,
                 CastleRightsBlackQueensideCheckbox,
-            ),
+            )
         ]
     }
 }
@@ -976,51 +943,39 @@ fn ui_row_counts() -> impl Scene {
             column_gap: column_gap(),
         }
         Children [
-            (
-                Node {
-                    display: Display::Flex,
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                }
-                Children [
-                    (
-                        feathers::display::label("Halfmove Clock:")
-                        Node { margin: { item_gap().right() } }
-                    ),
-                    (
-                        HalfmoveClockNumberInput
-                        @feathers::controls::FeathersNumberInput {
-                            @number_format: feathers::controls::NumberFormat::I64,
-                        }
-                        Node { width: vh(5.5) }
-                        on(on_halfmove_input_enter)
-                        on(on_halfmove_input_focus_lost)
-                    ),
-                ]
-            ),
-
-            (
-                Node {
-                    display: Display::Flex,
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                }
-                Children [
-                    (
-                        feathers::display::label("Fullmove Count:")
-                        Node { margin: { item_gap().right() } }
-                    ),
-                    (
-                        FullmoveCountNumberInput
-                        @feathers::controls::FeathersNumberInput {
-                            @number_format: feathers::controls::NumberFormat::I64,
-                        }
-                        Node { width: vh(5.5) }
-                        on(on_fullmove_input_enter)
-                        on(on_fullmove_input_focus_lost)
-                    ),
-                ]
-            ),
+            Node {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+            }
+            Children [
+                @feathers::display::label("Halfmove Clock:")
+                Node { margin: { item_gap().right() } }
+                --
+                HalfmoveClockNumberInput
+                @feathers::controls::FeathersNumberInput
+                feathers::controls::NumberInputValue::I64(state::DEFAULT_HALFMOVE_CLOCK)
+                Node { width: vh(5.5) }
+                on(on_halfmove_input_enter)
+                on(on_halfmove_input_focus_lost)
+            ]
+            --
+            Node {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+            }
+            Children [
+                @feathers::display::label("Fullmove Count:")
+                Node { margin: { item_gap().right() } }
+                --
+                FullmoveCountNumberInput
+                @feathers::controls::FeathersNumberInput
+                feathers::controls::NumberInputValue::I64(state::DEFAULT_FULLMOVE_COUNT)
+                Node { width: vh(5.5) }
+                on(on_fullmove_input_enter)
+                on(on_fullmove_input_focus_lost)
+            ]
         ]
     }
 }
@@ -1040,6 +995,11 @@ fn ui_row_counts() -> impl Scene {
 // The observers read the value of the text input inside the number input, and do not use the
 // widget's `ValueChange`. The widget sends none for a value that it cannot parse as an `i64`, which
 // includes an empty input, and the number that it sends cannot tell `7` from `007`.
+//
+// The menu shows a count by setting the value of the number input, its `NumberInputValue`, and
+// never by writing the text input inside it. The widget writes its value to that text input, and
+// writes it again when a click starts an edit, so a count that is only in the text input is lost on
+// the next click.
 //
 // Enter reaches a number input because the text input inside it passes on the keys that it does not
 // handle.
@@ -1099,18 +1059,15 @@ fn ui_row_action_buttons() -> impl Scene {
             column_gap: vh(2),
         }
         Children [
-            (
-                CancelButton
-                @feathers::controls::FeathersButton {
-                    @caption: bsn! { Text("Cancel") feathers::theme::ThemedText }
-                }
-                on(on_cancel_button_activate)
-            ),
-            (
-                LoadButton
-                super::primary_button("Load")
-                on(on_load_button_activate)
-            ),
+            CancelButton
+            @feathers::controls::FeathersButton {
+                @caption: bsn! { Text("Cancel") feathers::theme::ThemedText }
+            }
+            on(on_cancel_button_activate)
+            --
+            LoadButton
+            @super::primary_button("Load")
+            on(on_load_button_activate)
         ]
     }
 }

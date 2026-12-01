@@ -49,53 +49,50 @@ fn ui() -> impl Scene {
             justify_content: JustifyContent::Center,
         }
         Children [
-            (
-                #Ui
-                Ui
+            #Ui
+            Ui
+            Node {
+                height: percent(100.0),
+                padding: { UI_GAP_VAL.all() },
+                flex_direction: FlexDirection::Row,
+            }
+            Children [
+                #EvaluationBarContainer
+                EvaluationBarContainer
                 Node {
-                    height: percent(100.0),
-                    padding: { UI_GAP_VAL.all() },
-                    flex_direction: FlexDirection::Row,
+                    margin: { UI_GAP_VAL.right() },
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: UI_GAP_VAL,
                 }
                 Children [
-                    (
-                        #EvaluationBarContainer
-                        EvaluationBarContainer
-                        Node {
-                            margin: { UI_GAP_VAL.right() },
-                            display: Display::Flex,
-                            flex_direction: FlexDirection::Column,
-                            row_gap: UI_GAP_VAL,
-                        }
-                        Children [
-                            super::eval_bar::eval_bar_spacer_top(),
-                            super::eval_bar::eval_bar(),
-                            super::eval_bar::eval_bar_spacer_bottom(),
-                        ]
-                    ),
-                    (
-                        #BoardAndPanelsContainer
-                        BoardAndPanelsContainer
-                        Node { flex_direction: FlexDirection::Column }
-                        Children [
-                            super::panels::black_panel(),
-                            (
-                                #BoardContainer
-                                BoardContainer
-                                Node {
-                                    flex_grow: 1.0,
-                                    min_width: MIN_BOARD_SIZE,
-                                    min_height: MIN_BOARD_SIZE,
-                                }
-                                Children [
-                                    super::board::board()
-                                ]
-                            ),
-                            super::panels::white_panel(),
-                        ]
-                    )
+                    @super::eval_bar::eval_bar_spacer_top()
+                    --
+                    @super::eval_bar::eval_bar()
+                    --
+                    @super::eval_bar::eval_bar_spacer_bottom()
                 ]
-            )
+                --
+                #BoardAndPanelsContainer
+                BoardAndPanelsContainer
+                Node { flex_direction: FlexDirection::Column }
+                Children [
+                    @super::panels::black_panel()
+                    --
+                    #BoardContainer
+                    BoardContainer
+                    Node {
+                        flex_grow: 1.0,
+                        min_width: MIN_BOARD_SIZE,
+                        min_height: MIN_BOARD_SIZE,
+                    }
+                    Children [
+                        @super::board::board()
+                    ]
+                    --
+                    @super::panels::white_panel()
+                ]
+            ]
         ]
     }
 }

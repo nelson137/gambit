@@ -15,7 +15,7 @@ impl Tile {
     ///
     /// Warn when the tile has no `Square`.
     pub(super) fn on_add(
-        add: On<Add, Self>,
+        add: On<Add<Self>>,
         q_squares: Query<&Square>,
         mut tiles_map: ResMut<TilesMap>,
     ) {
@@ -34,7 +34,7 @@ impl Tile {
     ///
     /// Warn when the tile has no `Square`.
     pub(super) fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         q_squares: Query<&Square>,
         mut tiles_map: ResMut<TilesMap>,
     ) {
@@ -85,8 +85,8 @@ pub(super) fn tiles() -> impl SceneList {
         if square.get_rank() == Rank::First {
             labels.push(Box::new(bsn! {
                 Text({ square.file_char().to_string() })
-                normal_text_font(16.)
-                template_value(text_color)
+                @normal_text_font(16.)
+                text_color
                 Node {
                     position_type: PositionType::Absolute,
                     bottom: percent(3.5),
@@ -99,8 +99,8 @@ pub(super) fn tiles() -> impl SceneList {
         if square.get_file() == File::A {
             labels.push(Box::new(bsn! {
                 Text({ square.rank_char().to_string() })
-                normal_text_font(16.)
-                template_value(text_color)
+                @normal_text_font(16.)
+                text_color
                 Node {
                     position_type: PositionType::Absolute,
                     top: percent(1.0),
@@ -112,7 +112,7 @@ pub(super) fn tiles() -> impl SceneList {
         scenes.push(bsn! {
             Name::new(format!("Tile ({square})"))
             Tile
-            template_value(square)
+            square
             RelativeCursorPosition
             Node {
                 position_type: PositionType::Relative,
@@ -121,9 +121,11 @@ pub(super) fn tiles() -> impl SceneList {
             }
             BackgroundColor(color)
             Children [
-                { labels },
-                super::highlight_tile(square),
-                { super::hints(square) },
+                { labels }
+                --
+                @super::highlight_tile(square)
+                --
+                { super::hints(square) }
             ]
         });
     }

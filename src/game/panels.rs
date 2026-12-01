@@ -83,54 +83,51 @@ impl PanelBuilder {
                 margin: { self.margin },
             }
             Children [
-                (
-                    #ProfileImage
-                    ProfileImage
-                    ImageNode { image: { self.profile_image_path } }
-                    Node { width: PROFILE_IMAGE_SIZE_VAL, height: PROFILE_IMAGE_SIZE_VAL }
-                ),
-                (
-                    #PanelInnerContainer
-                    PanelInnerContainer
+                #ProfileImage
+                ProfileImage
+                ImageNode { image: { self.profile_image_path } }
+                Node { width: PROFILE_IMAGE_SIZE_VAL, height: PROFILE_IMAGE_SIZE_VAL }
+                --
+                #PanelInnerContainer
+                PanelInnerContainer
+                Node {
+                    height: percent(100.0),
+                    margin: { UI_GAP_VAL.left() },
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexStart,
+                    flex_grow: 1.0,
+                }
+                Children [
+                    #ProfileLabel
+                    Text({ self.profile_label.to_string() })
+                    @normal_text_font(12.)
+                    TextColor(Color::WHITE)
+                    --
+                    #CapturesImagesContainer
                     Node {
+                        width: percent(100.0),
                         height: percent(100.0),
-                        margin: { UI_GAP_VAL.left() },
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::FlexStart,
-                        flex_grow: 1.0,
+                        margin: { px(2).top() },
                     }
                     Children [
-                        (
-                            #ProfileLabel
-                            Text({ self.profile_label.to_string() })
-                            normal_text_font(12.)
-                            TextColor(Color::WHITE)
-                        ),
-                        (
-                            #CapturesImagesContainer
-                            Node {
-                                width: percent(100.0),
-                                height: percent(100.0),
-                                margin: { px(2).top() },
-                            }
-                            Children [
-                                captures_image(color, PieceType::PAWN),
-                                captures_image(color, PieceType::KNIGHT),
-                                captures_image(color, PieceType::BISHOP),
-                                captures_image(color, PieceType::ROOK),
-                                captures_image(color, PieceType::QUEEN),
-                                (
-                                    MaterialAdvantageLabel(color)
-                                    normal_text_font(12.)
-                                    Text("+6")
-                                    TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5))
-                                    Visibility::Hidden
-                                    Node { margin: UiRect { top: px(2), bottom: px(-2) } }
-                                ),
-                            ]
-                        )
+                        @captures_image(color, PieceType::PAWN)
+                        --
+                        @captures_image(color, PieceType::KNIGHT)
+                        --
+                        @captures_image(color, PieceType::BISHOP)
+                        --
+                        @captures_image(color, PieceType::ROOK)
+                        --
+                        @captures_image(color, PieceType::QUEEN)
+                        --
+                        MaterialAdvantageLabel(color)
+                        @normal_text_font(12.)
+                        Text("+6")
+                        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5))
+                        Visibility::Hidden
+                        Node { margin: UiRect { top: px(2), bottom: px(-2) } }
                     ]
-                )
+                ]
             ]
         }
     }

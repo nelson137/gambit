@@ -15,7 +15,7 @@ impl HighlightTile {
     ///
     /// Warn when the highlight tile has no `Square`.
     pub(super) fn on_add(
-        add: On<Add, Self>,
+        add: On<Add<Self>>,
         q_squares: Query<&Square>,
         mut highlights_map: ResMut<HighlightTilesMap>,
     ) {
@@ -34,7 +34,7 @@ impl HighlightTile {
     ///
     /// Warn when the highlight tile has no `Square`.
     pub(super) fn on_remove(
-        remove: On<Remove, Self>,
+        remove: On<Remove<Self>>,
         q_squares: Query<&Square>,
         mut highlights_map: ResMut<HighlightTilesMap>,
     ) {
@@ -57,7 +57,7 @@ pub fn highlight_tile(square: Square) -> impl Scene {
     bsn! {
         Name::new(format!("Highlight Tile ({square})"))
         HighlightTile
-        template_value(square)
+        square
         BackgroundColor(COLOR_HIGHLIGHT)
         Visibility::Hidden
         ZIndex(z::HIGHLIGHT_TILE)
