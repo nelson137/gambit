@@ -1,6 +1,10 @@
 use std::iter;
 
-use bevy::{feathers::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
+use bevy::{
+    feathers::cursor::{EntityCursor, OverrideCursor},
+    prelude::*,
+    window::SystemCursorIcon,
+};
 
 use crate::{
     game::{board::MovePiece, consts::z},
@@ -74,7 +78,6 @@ fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
         Name::new(format!("Promotion Button ({color}) ({typ})"))
         PromotionButton(typ)
         Node
-        EntityCursor::System(SystemCursorIcon::Pointer)
         BackgroundColor(Color::WHITE)
         Children [
             (
@@ -95,7 +98,6 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
                 Name::new(format!("Promotion Cancel Button ({color})"))
                 PromotionCancelButton
                 BackgroundColor(CANCEL_BUTTON_BG_COLOR)
-                EntityCursor::System(SystemCursorIcon::Pointer)
                 Node {
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
@@ -130,12 +132,16 @@ impl PromotingPiece {
     pub(super) fn on_add(
         add: On<Add, Self>,
         mut commands: Commands,
+        mut override_cursor: ResMut<OverrideCursor>,
         tiles_map: Res<TilesMap>,
         q_promoting: Query<&Self>,
         q_piece_meta: Query<&PieceMeta>,
         mut q_visibility: Query<&mut Visibility>,
         mut q_promoters: Query<(Entity, &PromotionUi)>,
     ) {
+        // Show the default cursor for as long as the piece is being promoted
+        override_cursor.0 = Some(EntityCursor::System(SystemCursorIcon::Default));
+
         let Ok(&Self { from_sq, to_sq, .. }) = q_promoting.get(add.entity) else { return };
         let Ok(&PieceMeta { color, .. }) = q_piece_meta.get(add.entity) else { return };
         let Ok(mut vis) = q_visibility.get_mut(add.entity) else { return };
@@ -159,11 +165,14 @@ impl PromotingPiece {
 
     pub(super) fn on_remove(
         remove: On<Remove, Self>,
+        mut override_cursor: ResMut<OverrideCursor>,
         q_promoting: Query<&Self>,
         q_piece_meta: Query<&PieceMeta>,
         mut q_visibility: Query<&mut Visibility>,
         mut q_promoters: Query<(Entity, &PromotionUi)>,
     ) {
+        override_cursor.0 = None;
+
         let Ok(&Self { from_sq, to_sq, .. }) = q_promoting.get(remove.entity) else { return };
         let Ok(&PieceMeta { color, .. }) = q_piece_meta.get(remove.entity) else { return };
         let Ok(mut piece_vis) = q_visibility.get_mut(remove.entity) else { return };
