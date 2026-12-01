@@ -27,12 +27,19 @@ fn inspector_ui(world: &mut World) {
     let Ok(context) = q.single_mut(world) else { return };
     let mut context = EguiContext::clone(&context);
 
-    world
+    let free_rect = world
         .resource_scope::<InspectorState, _>(|world, mut state| state.ui(world, context.get_mut()));
 
     let ctx = context.get_mut();
-    world.resource_mut::<DebugInspectorIsUsingMouse>().0 =
-        ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
+
+    // The panels are in the background layer, where egui cannot tell which part is in use. So the
+    // pointer is over a panel when it is outside the area that the panels leave free.
+    let is_pointer_over_panels =
+        ctx.pointer_interact_pos().is_some_and(|pos| !free_rect.contains(pos));
+    let debug_inspector_is_using_pointer =
+        ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui() || is_pointer_over_panels;
+
+    world.resource_mut::<DebugInspectorIsUsingMouse>().0 = debug_inspector_is_using_pointer;
 }
 
 #[derive(Default, Deref, Resource)]

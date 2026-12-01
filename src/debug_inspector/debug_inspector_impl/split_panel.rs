@@ -2,8 +2,8 @@ use std::iter;
 
 use bevy::utils::default;
 use bevy_egui::egui::{
-    Align, Color32, Context, CursorIcon, Frame, Id, Layout, Margin, Panel, Rect, ScrollArea, Sense,
-    Stroke, Ui, UiBuilder, pos2, vec2,
+    Align, Color32, CursorIcon, Frame, Id, Layout, Margin, Panel, Rect, ScrollArea, Sense, Stroke,
+    Ui, UiBuilder, pos2, vec2,
 };
 
 struct SplitPanelStyle {
@@ -107,7 +107,7 @@ impl<'state, Pane> SplitPanel<'state, Pane> {
 }
 
 impl<'state, Pane> SplitPanel<'state, Pane> {
-    pub fn show(mut self, ctx: &Context, pane_viewer: &mut impl PaneViewer<Pane = Pane>) {
+    pub fn show(mut self, ui: &mut Ui, pane_viewer: &mut impl PaneViewer<Pane = Pane>) {
         let panel = match self.side {
             PanelSide::Left => Panel::left(self.id),
             PanelSide::Right => Panel::right(self.id),
@@ -115,13 +115,10 @@ impl<'state, Pane> SplitPanel<'state, Pane> {
             // PanelSide::Bottom => Panel::bottom(self.id),
         };
 
-        let frame = Frame {
-            inner_margin: Margin::ZERO,
-            fill: ctx.global_style().visuals.panel_fill,
-            ..default()
-        };
+        let frame =
+            Frame { inner_margin: Margin::ZERO, fill: ui.visuals().panel_fill, ..default() };
 
-        panel.frame(frame).default_size(self.default_width).show(ctx, |ui| {
+        panel.frame(frame).default_size(self.default_width).show_inside(ui, |ui| {
             let mut panel_rect = ui.available_rect_before_wrap();
 
             ui.expand_to_include_rect(panel_rect);
