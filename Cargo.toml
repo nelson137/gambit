@@ -10,7 +10,7 @@ members = ["stockfish_fetch"]
 
 [features]
 debug = []
-debug-inspector = ["debug", "dep:bevy_egui", "dep:bevy-inspector-egui"]
+debug-inspector = ["debug", "dep:bevy_egui", "dep:bevy-inspector-egui", "bevy/bevy_ui_debug"]
 trace-logs = []
 file-watcher = ["bevy/file_watcher"]
 stockfish-player = []
