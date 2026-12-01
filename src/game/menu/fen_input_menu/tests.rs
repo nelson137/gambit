@@ -1,6 +1,7 @@
 use std::{fmt, str::FromStr, sync::LazyLock};
 
 use bevy::{
+    color::palettes,
     ecs::system::SystemState,
     input::{
         ButtonState,
@@ -12,7 +13,7 @@ use bevy::{
 };
 
 use super::{
-    super::{GameMenuDimLayer, MenuState},
+    super::{GameMenuDimLayer, MenuState, create_theme},
     *,
 };
 
@@ -381,22 +382,20 @@ impl TestBed {
         self.element_mut::<FenTextInputContainer>().contains::<FenTextInputInvalid>()
     }
 
-    fn get_fen_input_border_color(&mut self) -> BorderColor {
-        *self.element_mut::<FenTextInputContainer>().get::<BorderColor>().unwrap()
+    /// Return the color that the theme holds for the border of the FEN text input container.
+    ///
+    /// The test bed leaves out the feathers plugins, so nothing applies the theme to the border of
+    /// the container. Look the color up in the theme by the border token of the container instead.
+    fn get_fen_input_border_color(&mut self) -> Color {
+        let container = self.element_mut::<FenTextInputContainer>();
+        let token = &container.get::<feathers::theme::ThemeBorderColor>().unwrap().0;
+        *create_theme().color.get(token).unwrap()
     }
 
     #[track_caller]
     fn assert_fen_input_border(&mut self, expected: &str) {
         let border_color = self.get_fen_input_border_color();
-        let sides = [
-            ("top", border_color.top),
-            ("right", border_color.right),
-            ("bottom", border_color.bottom),
-            ("left", border_color.left),
-        ];
-        for (side, color) in sides {
-            assert_eq!(expected, color.to_srgba().to_hex(), "side: {side}");
-        }
+        assert_eq!(expected, border_color.to_srgba().to_hex());
     }
 
     fn get_fen_input_value(&mut self) -> String {

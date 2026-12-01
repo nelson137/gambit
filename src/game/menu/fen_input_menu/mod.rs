@@ -1,5 +1,4 @@
 use bevy::{
-    color::palettes,
     ecs::system::SystemParam,
     feathers,
     input_focus::tab_navigation::TabIndex,
@@ -60,16 +59,16 @@ struct FenTextInput;
 struct FenTextInputInvalid;
 
 impl FenTextInputInvalid {
-    fn on_add(add: On<Add, Self>, mut q_border_color: Query<&mut BorderColor>) {
-        if let Ok(mut border_color) = q_border_color.get_mut(add.entity) {
-            *border_color = BorderColor::all(palettes::css::RED);
-        }
+    fn on_add(add: On<Add, Self>, mut commands: Commands) {
+        let border_color =
+            feathers::theme::ThemeBorderColor(super::tokens::FEN_TEXT_INPUT_BORDER_INVALID);
+        commands.entity(add.entity).insert(border_color);
     }
 
-    fn on_remove(remove: On<Remove, Self>, mut q_border_color: Query<&mut BorderColor>) {
-        if let Ok(mut border_color) = q_border_color.get_mut(remove.entity) {
-            *border_color = BorderColor::all(Srgba::NONE);
-        }
+    fn on_remove(remove: On<Remove, Self>, mut commands: Commands) {
+        let border_color = feathers::theme::ThemeBorderColor(super::tokens::FEN_TEXT_INPUT_BORDER);
+        // The container is already gone when the removal comes from the menu being despawned.
+        commands.entity(remove.entity).try_insert(border_color);
     }
 }
 
@@ -631,7 +630,7 @@ fn ui_row_fen() -> impl Scene {
                 FenTextInputContainer
                 @feathers::controls::FeathersTextInputContainer
                 Node { border: { px(1).all() } }
-                BorderColor
+                feathers::theme::ThemeBorderColor({ super::tokens::FEN_TEXT_INPUT_BORDER })
                 Children [
                     (
                         FenTextInput

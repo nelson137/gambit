@@ -1,4 +1,4 @@
-use bevy::{feathers, prelude::*};
+use bevy::{color::palettes, feathers, prelude::*};
 
 use crate::game::consts::z;
 
@@ -62,6 +62,9 @@ fn create_theme() -> feathers::theme::ThemeProps {
     theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_HOVER, BUTTON_COLOR_HOVER);
     theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_PRESSED, BUTTON_COLOR_PRESSED);
     theme.color.insert(tokens::GAME_MENU_BG, MENU_COLOR);
+    theme.color.insert(tokens::GAME_MENU_DIM_LAYER_BG, Color::srgba(0.0, 0.0, 0.0, 0.7));
+    theme.color.insert(tokens::FEN_TEXT_INPUT_BORDER, Color::NONE);
+    theme.color.insert(tokens::FEN_TEXT_INPUT_BORDER_INVALID, palettes::css::RED.into());
     theme
 }
 
@@ -69,6 +72,12 @@ mod tokens {
     use bevy::feathers::theme::ThemeToken;
 
     pub const GAME_MENU_BG: ThemeToken = ThemeToken::new_static("gambit.menu.body.bg");
+    pub const GAME_MENU_DIM_LAYER_BG: ThemeToken =
+        ThemeToken::new_static("gambit.menu.dim_layer.bg");
+    pub const FEN_TEXT_INPUT_BORDER: ThemeToken =
+        ThemeToken::new_static("gambit.fen_text_input.border");
+    pub const FEN_TEXT_INPUT_BORDER_INVALID: ThemeToken =
+        ThemeToken::new_static("gambit.fen_text_input.border.invalid");
 }
 
 /// Return a button of the primary variant with the given caption.
@@ -100,7 +109,7 @@ fn menu_dim_layer(menu_state: MenuState) -> impl Scene {
         GameMenuDimLayer
         DespawnOnExit<MenuState>(menu_state)
         bevy::input_focus::tab_navigation::TabGroup
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7))
+        feathers::theme::ThemeBackgroundColor({ tokens::GAME_MENU_DIM_LAYER_BG })
         GlobalZIndex(z::G_MENU)
         Node {
             position_type: PositionType::Absolute,
