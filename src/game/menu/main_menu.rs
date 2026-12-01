@@ -118,15 +118,12 @@ fn ui() -> impl Scene {
 
 fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
     bsn! {
-        @feathers::controls::FeathersButton
+        super::primary_button(text)
         Node { width: percent(78), height: vh(10) }
         @GameInheritableFont { @font_size: FontSize::Vh(7.) }
         on(move |_: On<ui_widgets::Activate>, mut next_state: ResMut<NextState<MenuState>>| {
             next_state.set(target_menu_state);
         })
-        Children [
-            (Text(text) feathers::theme::ThemedText),
-        ]
     }
 }
 

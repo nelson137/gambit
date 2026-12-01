@@ -1,4 +1,4 @@
-use bevy::{feathers, picking, prelude::*, ui};
+use bevy::{feathers, prelude::*};
 
 use crate::game::consts::z;
 
@@ -15,7 +15,6 @@ pub struct GameMenuUiPlugin;
 impl Plugin for GameMenuUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(feathers::FeathersPlugins);
-        app.add_plugins(CustomButtonThemePlugin);
         app.add_plugins(MainMenuPlugin);
         app.add_plugins(FenInputMenuPlugin);
         app.insert_resource(feathers::theme::UiTheme(create_theme()));
@@ -59,9 +58,9 @@ fn clear_initial_window_focus(
 
 fn create_theme() -> feathers::theme::ThemeProps {
     let mut theme = feathers::dark_theme::create_dark_theme();
-    theme.color.insert(feathers::tokens::BUTTON_BG, BUTTON_COLOR_DEFAULT);
-    theme.color.insert(feathers::tokens::BUTTON_BG_HOVER, BUTTON_COLOR_HOVER);
-    theme.color.insert(feathers::tokens::BUTTON_BG_PRESSED, BUTTON_COLOR_PRESSED);
+    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG, BUTTON_COLOR_DEFAULT);
+    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_HOVER, BUTTON_COLOR_HOVER);
+    theme.color.insert(feathers::tokens::BUTTON_PRIMARY_BG_PRESSED, BUTTON_COLOR_PRESSED);
     theme.color.insert(tokens::GAME_MENU_BG, MENU_COLOR);
     theme
 }
@@ -72,132 +71,20 @@ mod tokens {
     pub const GAME_MENU_BG: ThemeToken = ThemeToken::new_static("gambit.menu.body.bg");
 }
 
-struct CustomButtonThemePlugin;
-
-impl Plugin for CustomButtonThemePlugin {
-    fn build(&self, app: &mut App) {
-        app.configure_sets(
-            PreUpdate,
-            CustomButtonThemeSystems.after(picking::PickingSystems::Last),
-        );
-        app.add_systems(
-            PreUpdate,
-            (update_custom_button_styles, update_custom_button_styles_remove)
-                .in_set(CustomButtonThemeSystems),
-        );
-        app.add_observer(on_add_custom_button_theme);
-    }
-}
-
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct CustomButtonThemeSystems;
-
-#[derive(Component, Clone, Default)]
-struct CustomButtonTheme(Color);
-
-fn on_add_custom_button_theme(
-    add: On<Add, CustomButtonTheme>,
-    mut q_theme: Query<(&CustomButtonTheme, &mut BackgroundColor)>,
-) {
-    if let Ok((theme, mut bg)) = q_theme.get_mut(add.entity) {
-        **bg = theme.0;
-    }
-}
-
-/// Taken from [`update_button_styles`][source] in `bevy_feathers`.
+/// Return a button of the primary variant with the given caption.
 ///
-/// [source]: https://github.com/bevyengine/bevy/blob/b56fc29d3016e641754765244b5ba3f9cc504671/crates/bevy_feathers/src/controls/button.rs#L199
-fn update_custom_button_styles(
-    q_buttons: Query<
-        (
-            Entity,
-            Has<ui::InteractionDisabled>,
-            Has<ui::Pressed>,
-            &picking::hover::Hovered,
-            &CustomButtonTheme,
-        ),
-        (
-            With<CustomButtonTheme>,
-            Or<(
-                Changed<picking::hover::Hovered>,
-                Added<ui::Pressed>,
-                Added<ui::InteractionDisabled>,
-            )>,
-        ),
-    >,
-    mut commands: Commands,
-) {
-    for (button_ent, disabled, pressed, hovered, custom_theme) in q_buttons.iter() {
-        set_custom_button_styles(
-            button_ent,
-            disabled,
-            pressed,
-            hovered.0,
-            custom_theme,
-            &mut commands,
-        );
-    }
-}
-
-/// Taken from [`update_button_styles_remove`][source] in `bevy_feathers`.
-///
-/// [source]: https://github.com/bevyengine/bevy/blob/b56fc29d3016e641754765244b5ba3f9cc504671/crates/bevy_feathers/src/controls/button.rs#L234
-fn update_custom_button_styles_remove(
-    q_buttons: Query<
-        (
-            Entity,
-            Has<ui::InteractionDisabled>,
-            Has<ui::Pressed>,
-            &picking::hover::Hovered,
-            &CustomButtonTheme,
-        ),
-        With<CustomButtonTheme>,
-    >,
-    mut removed_disabled: RemovedComponents<ui::InteractionDisabled>,
-    mut removed_pressed: RemovedComponents<ui::Pressed>,
-    mut commands: Commands,
-) {
-    removed_disabled.read().chain(removed_pressed.read()).for_each(|ent| {
-        if let Ok((button_ent, disabled, pressed, hovered, custom_theme)) = q_buttons.get(ent) {
-            set_custom_button_styles(
-                button_ent,
-                disabled,
-                pressed,
-                hovered.0,
-                custom_theme,
-                &mut commands,
-            );
+/// The button starts with the background of the primary variant. Feathers spawns every button with
+/// the background of the normal variant, and only switches to the one of the button's variant in
+/// the next `PreUpdate`, so the button would be gray on its first frame.
+fn primary_button(caption: impl Into<String>) -> impl Scene {
+    let caption = caption.into();
+    bsn! {
+        @feathers::controls::FeathersButton {
+            @caption: bsn! { Text(caption) feathers::theme::ThemedText },
+            @variant: feathers::controls::ButtonVariant::Primary,
         }
-    });
-}
-
-/// Taken from [`set_button_styles`][source] in `bevy_feathers`.
-///
-/// [source]: https://github.com/bevyengine/bevy/blob/b56fc29d3016e641754765244b5ba3f9cc504671/crates/bevy_feathers/src/controls/button.rs#L269
-fn set_custom_button_styles(
-    button_ent: Entity,
-    disabled: bool,
-    pressed: bool,
-    hovered: bool,
-    custom_theme: &CustomButtonTheme,
-    commands: &mut Commands,
-) {
-    let bg_color: Color = match (disabled, pressed, hovered) {
-        (true, _, _) => feathers::palette::GRAY_2,
-        (false, true, _) => custom_theme.0.lighter(0.1),
-        (false, false, true) => custom_theme.0.lighter(0.05),
-        (false, false, false) => custom_theme.0,
-    };
-
-    let cursor_shape = match disabled {
-        true => bevy::window::SystemCursorIcon::NotAllowed,
-        false => bevy::window::SystemCursorIcon::Pointer,
-    };
-
-    commands.entity(button_ent).insert(BackgroundColor(bg_color));
-
-    // Change cursor shape
-    commands.entity(button_ent).insert(feathers::cursor::EntityCursor::System(cursor_shape));
+        feathers::theme::ThemeBackgroundColor({ feathers::tokens::BUTTON_PRIMARY_BG })
+    }
 }
 
 /// Return the dim layer that a menu sits on.

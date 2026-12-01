@@ -1,12 +1,8 @@
 use bevy::{
     color::palettes,
     ecs::system::SystemParam,
-    feathers::{
-        self,
-        constants::{fonts, size},
-    },
+    feathers,
     input_focus::tab_navigation::TabIndex,
-    picking,
     prelude::*,
     text::{self, TextSection},
     ui, ui_widgets,
@@ -549,10 +545,6 @@ fn column_gap() -> Val {
     vh(8)
 }
 
-fn item_border_radius() -> BorderRadius {
-    BorderRadius::all(px(4))
-}
-
 /// Reset the menu to its defaults. Run when `MenuState::FenInput` is entered, after the menu is
 /// spawned.
 ///
@@ -841,33 +833,11 @@ fn ui_row_en_passant() -> impl Scene {
                 Children [
                     (
                         EnPassantMenuButton
-                        ui_widgets::ActivateOnPress
-                        ui_widgets::MenuButton
-                        Node {
-                            margin: { item_gap().left() }
-                            height: size::ROW_HEIGHT,
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::horizontal(px(8)),
-                            border_radius: item_border_radius(),
+                        @feathers::controls::FeathersMenuButton {
+                            @caption: bsn! { Text("File") feathers::theme::ThemedText }
                         }
-                        ui_widgets::Button
-                        template_value(feathers::controls::ButtonVariant::Normal)
-                        picking::hover::Hovered
-                        feathers::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Pointer)
+                        Node { margin: { item_gap().left() } }
                         TabIndex(-1)
-                        feathers::focus::FocusIndicator
-                        super::CustomButtonTheme(feathers::palette::GRAY_3)
-                        feathers::font_styles::InheritableFont {
-                            font: fonts::REGULAR,
-                            font_size: size::MEDIUM_FONT,
-                            weight: FontWeight::NORMAL,
-                        }
-                        Children [
-                            (Text("File") feathers::theme::ThemedText),
-                            Node { flex_grow: 1.0 },
-                            feathers::display::icon(feathers::constants::icons::CHEVRON_DOWN),
-                        ]
                     ),
 
                     (
@@ -1132,35 +1102,14 @@ fn ui_row_action_buttons() -> impl Scene {
         Children [
             (
                 CancelButton
-                super::CustomButtonTheme(palettes::css::RED)
-                Node {
-                    height: size::ROW_HEIGHT,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::horizontal(px(8)),
-                    border_radius: item_border_radius(),
-                }
-                ui_widgets::Button
-                template_value(feathers::controls::ButtonVariant::Normal)
-                picking::hover::Hovered
-                feathers::cursor::EntityCursor::System(bevy::window::SystemCursorIcon::Pointer)
-                TabIndex(0)
-                feathers::focus::FocusIndicator
-                feathers::font_styles::InheritableFont {
-                    font: fonts::REGULAR,
-                    font_size: size::MEDIUM_FONT,
-                    weight: FontWeight::NORMAL,
+                @feathers::controls::FeathersButton {
+                    @caption: bsn! { Text("Cancel") feathers::theme::ThemedText }
                 }
                 on(on_cancel_button_activate)
-                Children [
-                    (Text("Cancel") feathers::theme::ThemedText),
-                ]
             ),
             (
                 LoadButton
-                @feathers::controls::FeathersButton {
-                    @caption: bsn! { Text("Load") feathers::theme::ThemedText }
-                }
+                super::primary_button("Load")
                 on(on_load_button_activate)
             ),
         ]
