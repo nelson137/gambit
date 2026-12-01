@@ -82,17 +82,20 @@ impl fmt::Display for SelectionStateAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, Message)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Message)]
 pub enum MouseSelectionEvent {
+    /// A press of the mouse on a square.
     MouseDown(Square),
-    MouseUp(Square),
+    /// A release of the mouse on a square, or off the board when it holds `None`.
+    MouseUp(Option<Square>),
 }
 
 impl fmt::Display for MouseSelectionEvent {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Self::MouseDown(sq) => f.write_fmt(format_args!("MouseDown({sq})")),
-            Self::MouseUp(sq) => f.write_fmt(format_args!("MouseUp({sq})")),
+            Self::MouseUp(Some(sq)) => f.write_fmt(format_args!("MouseUp({sq})")),
+            Self::MouseUp(None) => f.write_str("MouseUp(off-board)"),
         }
     }
 }
@@ -121,8 +124,10 @@ fn handle_mouse_selection_events(
             },
             SelectionState::SelectingDragging(selecting_sq) => match event {
                 MouseSelectionEvent::MouseDown(_) => todo!("reset previous drag target"), // TODO
-                MouseSelectionEvent::MouseUp(square) => {
-                    if board_state.move_is_valid(selecting_sq, square) {
+                MouseSelectionEvent::MouseUp(maybe_sq) => {
+                    if let Some(square) = maybe_sq
+                        && board_state.move_is_valid(selecting_sq, square)
+                    {
                         SelectionStateAction::Move {
                             from_sq: selecting_sq,
                             to_sq: square,
@@ -153,10 +158,12 @@ fn handle_mouse_selection_events(
             },
             SelectionState::SelectedDragging(selected_sq) => match event {
                 MouseSelectionEvent::MouseDown(_) => todo!("reset previous drag target"), // TODO
-                MouseSelectionEvent::MouseUp(square) => {
-                    if square == selected_sq {
+                MouseSelectionEvent::MouseUp(maybe_sq) => {
+                    if maybe_sq == Some(selected_sq) {
                         SelectionStateAction::Unselect(selected_sq)
-                    } else if board_state.move_is_valid(selected_sq, square) {
+                    } else if let Some(square) = maybe_sq
+                        && board_state.move_is_valid(selected_sq, square)
+                    {
                         SelectionStateAction::Move {
                             from_sq: selected_sq,
                             to_sq: square,
@@ -615,7 +622,7 @@ mod tests {
     fn unselected_does_nothing_on_mouse_up() {
         let mut app = build_app();
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A1));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A1)));
         app.update();
 
         app.assert_state(SelectionState::Unselected);
@@ -631,7 +638,7 @@ mod tests {
         app.set_hints([Square::D3, Square::D4]);
         app.set_dragging_piece(Square::D2);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::D4));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D4)));
         app.update();
 
         app.assert_state(SelectionState::Unselected);
@@ -646,7 +653,24 @@ mod tests {
         app.set_hints([Square::D3, Square::D4]);
         app.set_dragging_piece(Square::D2);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A8));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
+        app.update();
+
+        app.assert_state(SelectionState::Selected(Square::D2));
+        app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
+        app.assert_selected(Some(Square::D2));
+        app.assert_move_hints([Square::D3, Square::D4]);
+    }
+
+    #[test]
+    fn selecting_dragging_selects_on_mouse_up_off_the_board() {
+        let mut app = build_app();
+        app.set_state(SelectionState::SelectingDragging(Square::D2));
+        app.set_selected(Square::D2);
+        app.set_hints([Square::D3, Square::D4]);
+        app.set_dragging_piece(Square::D2);
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(None));
         app.update();
 
         app.assert_state(SelectionState::Selected(Square::D2));
@@ -724,7 +748,7 @@ mod tests {
         app.set_selected(Square::D2);
         app.set_hints([Square::D3, Square::D4]);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A1));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A1)));
         app.update();
 
         app.assert_state(SelectionState::Selected(Square::D2));
@@ -740,7 +764,7 @@ mod tests {
         app.set_hints([Square::D3, Square::D4]);
         app.set_dragging_piece(Square::D2);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::D2));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D2)));
         app.update();
 
         app.assert_state(SelectionState::Unselected);
@@ -757,7 +781,7 @@ mod tests {
         app.set_hints([Square::D3, Square::D4]);
         app.set_dragging_piece(Square::D2);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::D4));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D4)));
         app.update();
 
         app.assert_state(SelectionState::Unselected);
@@ -772,7 +796,24 @@ mod tests {
         app.set_hints([Square::D3, Square::D4]);
         app.set_dragging_piece(Square::D2);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A8));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
+        app.update();
+
+        app.assert_state(SelectionState::Selected(Square::D2));
+        app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
+        app.assert_selected(Some(Square::D2));
+        app.assert_move_hints([Square::D3, Square::D4]);
+    }
+
+    #[test]
+    fn selected_dragging_reselects_on_mouse_up_off_the_board() {
+        let mut app = build_app();
+        app.set_state(SelectionState::SelectedDragging(Square::D2));
+        app.set_selected(Square::D2);
+        app.set_hints([Square::D3, Square::D4]);
+        app.set_dragging_piece(Square::D2);
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(None));
         app.update();
 
         app.assert_state(SelectionState::Selected(Square::D2));
@@ -796,7 +837,7 @@ mod tests {
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A2));
         app.update();
         app.assert_piece_has_dragging(Square::A2);
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A3));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A3)));
         app.update();
         app.assert_piece_on_tile(Square::A3, PieceColor::WHITE, PieceType::PAWN);
 
@@ -804,7 +845,7 @@ mod tests {
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
         app.update();
         app.assert_piece_has_dragging(Square::A7);
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A6));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A6)));
         app.update();
         app.assert_piece_on_tile(Square::A6, PieceColor::BLACK, PieceType::PAWN);
 
@@ -829,7 +870,7 @@ mod tests {
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
         app.update();
         app.assert_piece_has_dragging(Square::A7);
-        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Square::A8));
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
         app.update();
 
         let pawn = app.pieces_map().at(Square::A7);

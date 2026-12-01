@@ -1,7 +1,7 @@
 use bevy::{
     feathers::cursor::{EntityCursor, OverrideCursor},
     prelude::*,
-    window::{PrimaryWindow, SystemCursorIcon},
+    window::{CursorLeft, PrimaryWindow, SystemCursorIcon},
 };
 
 use crate::game::{
@@ -22,10 +22,21 @@ pub(super) fn mouse_handler(
         message_writer.write(MouseSelectionEvent::MouseDown(square));
     }
 
-    if mouse_buttons.just_released(MouseButton::Left)
-        && let Some(square) = **mouse_sq
-    {
-        message_writer.write(MouseSelectionEvent::MouseUp(square));
+    // A release off the board has no square, and still ends a drag
+    if mouse_buttons.just_released(MouseButton::Left) {
+        message_writer.write(MouseSelectionEvent::MouseUp(**mouse_sq));
+    }
+}
+
+/// Drop the piece that is being dragged when the cursor leaves the window.
+///
+/// The piece is dropped the way a release of the mouse off the board drops it.
+pub(super) fn drop_piece_on_cursor_left(
+    mut cursor_left: MessageReader<CursorLeft>,
+    mut message_writer: MessageWriter<MouseSelectionEvent>,
+) {
+    if cursor_left.read().count() > 0 {
+        message_writer.write(MouseSelectionEvent::MouseUp(None));
     }
 }
 
@@ -92,5 +103,81 @@ impl Dragging {
         let Ok(dragging) = q_dragging.get(remove.entity) else { return };
         let original_tile = tiles_map.at(dragging.original_square);
         commands.entity(original_tile).add_child(remove.entity);
+    }
+}
+
+pub(super) fn is_dragging_piece(q_dragging: Query<(), With<Dragging>>) -> bool {
+    !q_dragging.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sends_mouse_up_with_square_on_release_on_the_board() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.insert_resource(MouseBoardSquare(Some(Square::E4)));
+        app.add_message::<MouseSelectionEvent>();
+        app.add_systems(Update, mouse_handler);
+        let mut mouse_buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse_buttons.press(MouseButton::Left);
+        mouse_buttons.clear_just_pressed(MouseButton::Left);
+        mouse_buttons.release(MouseButton::Left);
+
+        app.update();
+
+        let mut messages = app.world_mut().resource_mut::<Messages<MouseSelectionEvent>>();
+        let expected = vec![MouseSelectionEvent::MouseUp(Some(Square::E4))];
+        assert_eq!(expected, messages.drain().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn sends_mouse_up_without_square_on_release_off_the_board() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.insert_resource(MouseBoardSquare(None));
+        app.add_message::<MouseSelectionEvent>();
+        app.add_systems(Update, mouse_handler);
+        let mut mouse_buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse_buttons.press(MouseButton::Left);
+        mouse_buttons.clear_just_pressed(MouseButton::Left);
+        mouse_buttons.release(MouseButton::Left);
+
+        app.update();
+
+        let mut messages = app.world_mut().resource_mut::<Messages<MouseSelectionEvent>>();
+        let expected = vec![MouseSelectionEvent::MouseUp(None)];
+        assert_eq!(expected, messages.drain().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn sends_mouse_up_when_cursor_leaves_window_during_drag() {
+        let mut app = App::new();
+        app.add_message::<CursorLeft>();
+        app.add_message::<MouseSelectionEvent>();
+        app.add_systems(Update, drop_piece_on_cursor_left.run_if(is_dragging_piece));
+        app.world_mut().spawn(Dragging { original_square: Square::E2 });
+        app.world_mut().write_message(CursorLeft { window: Entity::PLACEHOLDER });
+
+        app.update();
+
+        let mut messages = app.world_mut().resource_mut::<Messages<MouseSelectionEvent>>();
+        let expected = vec![MouseSelectionEvent::MouseUp(None)];
+        assert_eq!(expected, messages.drain().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn sends_nothing_when_cursor_leaves_window_without_drag() {
+        let mut app = App::new();
+        app.add_message::<CursorLeft>();
+        app.add_message::<MouseSelectionEvent>();
+        app.add_systems(Update, drop_piece_on_cursor_left.run_if(is_dragging_piece));
+        app.world_mut().write_message(CursorLeft { window: Entity::PLACEHOLDER });
+
+        app.update();
+
+        assert!(app.world().resource::<Messages<MouseSelectionEvent>>().is_empty());
     }
 }

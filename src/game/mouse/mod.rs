@@ -40,6 +40,14 @@ impl Plugin for MouseLogicPlugin {
             PreUpdate,
             update_drag_container.run_if(in_state(MenuState::Game)).run_if(mouse_is_in_world),
         );
+        // After the mouse handler, so that a release in the same frame comes first
+        app.add_systems(
+            PreUpdate,
+            drop_piece_on_cursor_left
+                .after(mouse_handler)
+                .run_if(in_state(MenuState::Game))
+                .run_if(is_dragging_piece),
+        );
     }
 }
 
