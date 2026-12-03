@@ -29,11 +29,16 @@ impl Plugin for FenInputMenuPlugin {
 
         app.add_observer(FenTextInputInvalid::on_add);
         app.add_observer(FenTextInputInvalid::on_remove);
-        app.add_systems(OnEnter(MenuState::FenInput), (menu.spawn(), reset_fen_input_menu).chain());
+        app.add_systems(
+            OnEnter(MenuState::FenInput),
+            (menu.spawn(), (reset_fen_input_menu, ignore_pointer_on_number_input_chevrons)).chain(),
+        );
         app.add_systems(
             Update,
-            update_load_button_disabled
-                .run_if(resource_changed::<FenInputMenuState>)
+            (
+                update_load_button_disabled.run_if(resource_changed::<FenInputMenuState>),
+                keep_focused_number_input_editable,
+            )
                 .run_if(in_state(MenuState::FenInput)),
         );
     }
@@ -214,13 +219,15 @@ impl FenInputMenuControls<'_, '_> {
     ///   live. Leave the state's position and the position controls untouched.
     ///
     /// A blur commits the value, and so does Enter in the FEN text input. So does every handler
-    /// that a click can reach while the FEN text input has focus: the radio, checkbox, and file
-    /// menu handlers, and the load button. They cannot rely on the blur having run. A press moves
-    /// the focus, but the blur is only processed later in that frame, and a control's change fires
-    /// on release. If both land in one frame, the handler would otherwise build on a state that
-    /// does not include the typed FEN, and overwrite the value.
+    /// that a press can reach while the FEN text input has focus: the radio, checkbox, and file
+    /// menu handlers, the drag handlers of the number inputs, and the load button. They cannot rely
+    /// on the blur having run. A press moves the focus, but the blur is only processed later in
+    /// that frame. A control's change fires on release, and a drag can start in the frame of its
+    /// press. If either lands in the frame of the press, the handler would otherwise build on a
+    /// state that does not include the typed FEN, and overwrite the value.
     ///
-    /// The number input handlers do not commit the value. See `Number Inputs`.
+    /// The Enter and blur handlers of the number inputs do not commit the value. See `Number
+    /// Inputs`.
     fn commit_fen(&mut self, state: &mut ResMut<FenInputMenuState>) -> FenOutcome {
         let fen = self.fen_text_input_value();
 
@@ -530,8 +537,8 @@ fn item_gap() -> Val {
     vh(1.5)
 }
 
-fn column_gap() -> Val {
-    vh(8)
+fn column_width() -> Val {
+    vh(30)
 }
 
 /// Reset the menu to its defaults. Run when `MenuState::FenInput` is entered, after the menu is
@@ -863,6 +870,7 @@ fn ui_row_castle_rights() -> impl Scene {
             Node {
                 display: Display::Flex,
                 flex_direction: FlexDirection::Column,
+                width: column_width(),
                 row_gap: vh(0.5),
             }
             Children [
@@ -914,7 +922,6 @@ fn ui_row_castle_rights() -> impl Scene {
             display: Display::Flex,
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: column_gap(),
         }
         Children [
             @ui_castle_rights_section(
@@ -935,18 +942,21 @@ fn ui_row_castle_rights() -> impl Scene {
 }
 
 fn ui_row_counts() -> impl Scene {
+    fn width() -> Val {
+        vh(10)
+    }
     bsn! {
         Node {
             display: Display::Flex,
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: column_gap(),
         }
         Children [
             Node {
                 display: Display::Flex,
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
+                width: column_width(),
             }
             Children [
                 @feathers::display::label("Halfmove Clock:")
@@ -955,15 +965,19 @@ fn ui_row_counts() -> impl Scene {
                 HalfmoveClockNumberInput
                 @feathers::controls::FeathersNumberInput
                 feathers::controls::NumberInputValue::I64(state::DEFAULT_HALFMOVE_CLOCK)
-                Node { width: vh(5.5) }
+                feathers::controls::NumberInputStep(MOVE_COUNT_STEP)
+                feathers::controls::HardLimit::i64(0..=state::MAX_HALFMOVE_CLOCK as _)
+                Node { flex_grow: 0., width: width() }
                 on(on_halfmove_input_enter)
                 on(on_halfmove_input_focus_lost)
+                on(on_halfmove_input_drag)
             ]
             --
             Node {
                 display: Display::Flex,
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
+                width: column_width(),
             }
             Children [
                 @feathers::display::label("Fullmove Count:")
@@ -972,9 +986,12 @@ fn ui_row_counts() -> impl Scene {
                 FullmoveCountNumberInput
                 @feathers::controls::FeathersNumberInput
                 feathers::controls::NumberInputValue::I64(state::DEFAULT_FULLMOVE_COUNT)
-                Node { width: vh(5.5) }
+                feathers::controls::NumberInputStep(MOVE_COUNT_STEP)
+                feathers::controls::HardLimit::i64(0..=state::MAX_FULLMOVE_COUNT as _)
+                Node { flex_grow: 0., width: width() }
                 on(on_fullmove_input_enter)
                 on(on_fullmove_input_focus_lost)
+                on(on_fullmove_input_drag)
             ]
         ]
     }
@@ -992,20 +1009,39 @@ fn ui_row_counts() -> impl Scene {
 // count over its max is capped: see `FenInputMenuState::set_halfmove_clock` and
 // `FenInputMenuState::set_fullmove_count`.
 //
-// The observers read the value of the text input inside the number input, and do not use the
-// widget's `ValueChange`. The widget sends none for a value that it cannot parse as an `i64`, which
-// includes an empty input, and the number that it sends cannot tell `7` from `007`.
+// The Enter and blur observers read the value of the text input inside the number input, and do not
+// use the widget's `ValueChange`. The widget sends none for a value that it cannot parse as an
+// `i64`, which includes an empty input, and the number that it sends cannot tell `7` from `007`.
+//
+// A drag on a number input sets the count too, while the drag is in progress. The widget sends each
+// value of a drag in a `ValueChange` that is not final, and the drag observers only act on those.
+// The final `ValueChange` that ends a drag repeats its last value, and the ones that the widget
+// sends on Enter and on a blur are left to the observers above. The widget keeps the value of a
+// drag within the hard limit of the number input, which is the range of its count.
 //
 // The menu shows a count by setting the value of the number input, its `NumberInputValue`, and
 // never by writing the text input inside it. The widget writes its value to that text input, and
 // writes it again when a click starts an edit, so a count that is only in the text input is lost on
 // the next click.
 //
+// The widget makes the text input inside it static after Enter, after a blur, and for a drag. A
+// static text input ignores typed keys, and only a click on the number input makes it editable
+// again. `keep_focused_number_input_editable` undoes that, so that a count can be typed whenever
+// its number input has focus.
+//
 // Enter reaches a number input because the text input inside it passes on the keys that it does not
 // handle.
 //
-// Neither observer commits the value of the FEN text input first. Enter and a blur both need the
-// number input to have focus, and the blur of the FEN text input has committed the value by then.
+// The Enter and blur observers do not commit the value of the FEN text input first. Enter and a
+// blur both need the number input to have focus, and the blur of the FEN text input has committed
+// the value by then. The drag observers do commit it first: a press on a number input can start a
+// drag before that blur is processed.
+
+/// The step of the move count number inputs, which sets the speed of a drag on them.
+///
+/// A drag moves the value of a number input by a hundredth of its step per pixel, so by one count
+/// every 5 pixels.
+const MOVE_COUNT_STEP: f64 = 20.0;
 
 /// Return whether the given input is a press of the Enter key, and not a repeat from holding the
 /// key down.
@@ -1047,6 +1083,101 @@ fn on_fullmove_input_focus_lost(
     mut controls: FenInputMenuControls,
 ) {
     controls.commit_fullmove_count(&mut state);
+}
+
+/// Set the halfmove clock to the value of a drag on its number input, and show the state. Run when
+/// the number input reports a value.
+///
+/// Do nothing unless the value is from a drag that is in progress. Commit the value of the FEN text
+/// input first. Then do nothing if the value of the drag is already the state's halfmove clock.
+fn on_halfmove_input_drag(
+    change: On<ui_widgets::ValueChange<i64>>,
+    mut state: ResMut<FenInputMenuState>,
+    mut controls: FenInputMenuControls,
+) {
+    if change.is_final {
+        return;
+    }
+    controls.commit_fen(&mut state);
+
+    // The hard limit of the number input keeps the value within the range of the halfmove clock.
+    let halfmoves = change.value as u64;
+    if halfmoves == u64::from(state.halfmove_clock()) {
+        return;
+    }
+    state.set_halfmove_clock(Some(halfmoves));
+    controls.show_state(&state);
+}
+
+/// Set the fullmove count to the value of a drag on its number input, and show the state. Run when
+/// the number input reports a value.
+///
+/// Do nothing unless the value is from a drag that is in progress. Commit the value of the FEN text
+/// input first. Then do nothing if the value of the drag is already the state's fullmove count.
+fn on_fullmove_input_drag(
+    change: On<ui_widgets::ValueChange<i64>>,
+    mut state: ResMut<FenInputMenuState>,
+    mut controls: FenInputMenuControls,
+) {
+    if change.is_final {
+        return;
+    }
+    controls.commit_fen(&mut state);
+
+    // The hard limit of the number input keeps the value within the range of the fullmove count.
+    let fullmoves = change.value as u64;
+    if fullmoves == u64::from(state.fullmove_count()) {
+        return;
+    }
+    state.set_fullmove_count(Some(fullmoves));
+    controls.show_state(&state);
+}
+
+/// Make the chevrons of every number input ignore the pointer. Run when `MenuState::FenInput` is
+/// entered, after the menu is spawned.
+///
+/// A number input shows a chevron at each end while the pointer is over it. The chevrons lie on top
+/// of the part of the number input that takes a press. A press on a chevron does not reach that
+/// part, so it starts neither a drag nor an edit.
+fn ignore_pointer_on_number_input_chevrons(
+    q_number_inputs: Query<Entity, With<feathers::controls::FeathersNumberInput>>,
+    q_children: Query<&Children>,
+    q_icons: Query<&ChildOf, With<ImageNode>>,
+    mut commands: Commands,
+) {
+    for number_input in &q_number_inputs {
+        for descendant in q_children.iter_descendants(number_input) {
+            // A chevron is the parent of its icon, and the only icons of a number input are those
+            // of its chevrons.
+            let Ok(icon_child_of) = q_icons.get(descendant) else { continue };
+            commands.entity(descendant).insert(Pickable::IGNORE);
+            commands.entity(icon_child_of.parent()).insert(Pickable::IGNORE);
+        }
+    }
+}
+
+/// Make the text input of the number input that has focus editable when it is static, so that it
+/// takes typed keys.
+///
+/// Do nothing while a mouse button is down, which is when a drag on the number input can be in
+/// progress. See `Number Inputs` for what makes the text input static.
+fn keep_focused_number_input_editable(
+    input_focus: Res<bevy::input_focus::InputFocus>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    q_text_inputs: Query<(&ChildOf, &text::TextReadWriteMode)>,
+    q_number_inputs: Query<(), With<feathers::controls::FeathersNumberInput>>,
+    mut commands: Commands,
+) {
+    let Some(focused) = input_focus.get() else { return };
+    let Ok((child_of, mode)) = q_text_inputs.get(focused) else { return };
+    if *mode != text::TextReadWriteMode::Static || !q_number_inputs.contains(child_of.parent()) {
+        return;
+    }
+    if mouse_buttons.get_pressed().next().is_some() {
+        return;
+    }
+
+    commands.entity(focused).insert(text::TextReadWriteMode::Editable);
 }
 
 fn ui_row_action_buttons() -> impl Scene {

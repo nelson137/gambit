@@ -255,6 +255,8 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(crate::utils::GameTestPlugin);
+        // The FEN input menu reads the mouse buttons.
+        app.add_plugins(bevy::input::InputPlugin);
         app.add_plugins(GameMenuUiPlugin);
         app.init_state::<MenuState>();
         app.update();

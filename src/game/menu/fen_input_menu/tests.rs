@@ -272,6 +272,19 @@ impl TestBed {
         self.clear_focus();
     }
 
+    /// Drag a number input to the given value.
+    ///
+    /// The test bed has no pointer, so send what the number input sends for a drag: the value in a
+    /// change that is not final while the drag is in progress, and again in a final change when the
+    /// drag ends.
+    fn element_drag_number_input<M: Component>(&mut self, value: i64) {
+        let mut number_input = self.element_mut::<M>();
+        for is_final in [false, true] {
+            number_input.trigger(move |source| ValueChange { source, value, is_final });
+        }
+        self.update(1);
+    }
+
     fn element_set_focus<M: Component>(&mut self) {
         let element = self.element_id::<M>();
         let world = self.app.world_mut();
@@ -558,6 +571,10 @@ impl TestBed {
         self.element_focus_and_blur_number_input::<HalfmoveClockNumberInput>();
     }
 
+    fn drag_halfmove_clock(&mut self, value: i64) {
+        self.element_drag_number_input::<HalfmoveClockNumberInput>(value);
+    }
+
     fn get_fullmove_count(&mut self) -> String {
         self.element_number_input_value::<FullmoveCountNumberInput>()
     }
@@ -572,6 +589,10 @@ impl TestBed {
 
     fn focus_and_blur_fullmove_count(&mut self) {
         self.element_focus_and_blur_number_input::<FullmoveCountNumberInput>();
+    }
+
+    fn drag_fullmove_count(&mut self, value: i64) {
+        self.element_drag_number_input::<FullmoveCountNumberInput>(value);
     }
 
     fn get_load_button_disabled(&mut self) -> bool {
@@ -630,6 +651,30 @@ mod on_menu_enter {
         let mut test_bed = TestBed::new();
 
         test_bed.assert_default_controls();
+    }
+
+    #[test]
+    fn number_input_chevrons_ignore_pointer() {
+        let mut test_bed = TestBed::new();
+
+        // A chevron is the parent of its icon, and the grandchild of its number input. Each of the
+        // two number inputs has two chevrons.
+        let world = test_bed.app.world_mut();
+        let mut q_icons = world.query_filtered::<(Entity, &ChildOf), With<ImageNode>>();
+        let icons: Vec<_> = q_icons.iter(world).map(|(icon, c)| (icon, c.parent())).collect();
+        let mut chevron_count = 0;
+        for (icon, chevron) in icons {
+            let text_input = world.get::<ChildOf>(chevron).unwrap().parent();
+            let number_input = world.get::<ChildOf>(text_input).unwrap().parent();
+            if !world.entity(number_input).contains::<feathers::controls::FeathersNumberInput>() {
+                continue;
+            }
+
+            chevron_count += 1;
+            assert_eq!(Some(&Pickable::IGNORE), world.get::<Pickable>(icon));
+            assert_eq!(Some(&Pickable::IGNORE), world.get::<Pickable>(chevron));
+        }
+        assert_eq!(4, chevron_count);
     }
 
     #[test]
@@ -701,7 +746,8 @@ mod on_menu_enter {
     }
 }
 
-/// Test cases for one edit of every position control.
+/// Test cases for one edit of every position control, and for a drag of each move count as a second
+/// edit of its number input.
 ///
 /// Each case holds:
 ///
@@ -710,7 +756,7 @@ mod on_menu_enter {
 /// 3. A closure that applies the edit.
 ///
 /// A user can only make these edits while the controls show the non-default FEN.
-const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 7] = [
+const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 9] = [
     (
         "side to move",
         |f| f.side_to_move(chess::Color::White),
@@ -733,7 +779,9 @@ const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 7]
         |t| t.set_castle_rights_w_q(true),
     ),
     ("halfmove clock", |f| f.halfmove_clock(50), |t| t.commit_halfmove_clock("50")),
+    ("halfmove clock drag", |f| f.halfmove_clock(50), |t| t.drag_halfmove_clock(50)),
     ("fullmove count", |f| f.fullmove_count(100), |t| t.commit_fullmove_count("100")),
+    ("fullmove count drag", |f| f.fullmove_count(100), |t| t.drag_fullmove_count(100)),
 ];
 
 mod fen_input_commit {
@@ -2036,6 +2084,52 @@ mod halfmove_clock {
     }
 
     #[test]
+    fn updates_state_on_drag() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in HALFMOVES {
+            let expected_fen = FenBuilder::non_default().halfmove_clock(expected);
+
+            test_bed.drag_halfmove_clock(expected.into());
+
+            assert_eq!(expected, test_bed.get_state().halfmove_clock(), "halfmove: {expected:?}");
+            assert_eq!(
+                expected.to_string(),
+                test_bed.get_halfmove_clock(),
+                "halfmove: {expected:?}"
+            );
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "halfmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn limits_value_of_number_input() {
+        let mut test_bed = TestBed::new();
+
+        // The number input stops a drag at either end of its hard limit. The test bed has no
+        // pointer to drag with, so check the limit itself.
+        let number_input = test_bed.element_mut::<HalfmoveClockNumberInput>();
+        let limit = number_input.get::<feathers::controls::HardLimit>().unwrap();
+        let expected = feathers::controls::NumberInputRange::I64(0..=u8::MAX.into());
+        assert_eq!(expected, limit.0);
+    }
+
+    #[test]
+    fn stays_editable_after_enter_key() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.type_halfmove_clock("7");
+        test_bed.press_enter();
+
+        // The number input keeps the focus, so its text input has to keep taking typed keys.
+        let editable = test_bed.element_number_input_editable::<HalfmoveClockNumberInput>();
+        let mode = test_bed.app.world().get::<text::TextReadWriteMode>(editable).copied();
+        assert_eq!(Some(editable), test_bed.get_focus());
+        assert_eq!(Some(text::TextReadWriteMode::Editable), mode);
+    }
+
+    #[test]
     fn sets_value_of_number_input() {
         let mut test_bed = TestBed::new();
 
@@ -2299,6 +2393,52 @@ mod fullmove_count {
             assert_eq!(expected.to_string(), test_bed.get_fullmove_count(), "case: {case}");
             assert_eq!(expected_fen, test_bed.get_fen_input_value(), "case: {case}");
         }
+    }
+
+    #[test]
+    fn updates_state_on_drag() {
+        let mut test_bed = TestBed::new();
+        test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
+
+        for expected in FULLMOVES {
+            let expected_fen = FenBuilder::non_default().fullmove_count(expected);
+
+            test_bed.drag_fullmove_count(expected.into());
+
+            assert_eq!(expected, test_bed.get_state().fullmove_count(), "fullmove: {expected:?}");
+            assert_eq!(
+                expected.to_string(),
+                test_bed.get_fullmove_count(),
+                "fullmove: {expected:?}"
+            );
+            assert_eq!(expected_fen, test_bed.get_fen_input_value(), "fullmove: {expected:?}");
+        }
+    }
+
+    #[test]
+    fn limits_value_of_number_input() {
+        let mut test_bed = TestBed::new();
+
+        // The number input stops a drag at either end of its hard limit. The test bed has no
+        // pointer to drag with, so check the limit itself.
+        let number_input = test_bed.element_mut::<FullmoveCountNumberInput>();
+        let limit = number_input.get::<feathers::controls::HardLimit>().unwrap();
+        let expected = feathers::controls::NumberInputRange::I64(0..=u16::MAX.into());
+        assert_eq!(expected, limit.0);
+    }
+
+    #[test]
+    fn stays_editable_after_enter_key() {
+        let mut test_bed = TestBed::new();
+
+        test_bed.type_fullmove_count("7");
+        test_bed.press_enter();
+
+        // The number input keeps the focus, so its text input has to keep taking typed keys.
+        let editable = test_bed.element_number_input_editable::<FullmoveCountNumberInput>();
+        let mode = test_bed.app.world().get::<text::TextReadWriteMode>(editable).copied();
+        assert_eq!(Some(editable), test_bed.get_focus());
+        assert_eq!(Some(text::TextReadWriteMode::Editable), mode);
     }
 
     #[test]
@@ -2568,6 +2708,31 @@ mod tab_navigation {
             let expected = tab_stop(&mut test_bed);
             assert_eq!(Some(expected), test_bed.get_focus(), "case: {case}");
         }
+    }
+
+    #[test]
+    fn tab_makes_number_input_editable() {
+        let mut test_bed = TestBed::new();
+
+        let number_inputs = [
+            test_bed.element_number_input_editable::<HalfmoveClockNumberInput>(),
+            test_bed.element_number_input_editable::<FullmoveCountNumberInput>(),
+        ];
+
+        // Tab around the menu twice, so that the second lap reaches each number input after it has
+        // lost the focus. Its text input has to take typed keys both times.
+        let mut check_count = 0;
+        for _ in 0..2 * TAB_STOPS.len() {
+            test_bed.press_key(KeyCode::Tab, Key::Tab);
+
+            let Some(focused) = test_bed.get_focus().filter(|f| number_inputs.contains(f)) else {
+                continue;
+            };
+            let mode = test_bed.app.world().get::<text::TextReadWriteMode>(focused).copied();
+            check_count += 1;
+            assert_eq!(Some(text::TextReadWriteMode::Editable), mode, "check: {check_count}");
+        }
+        assert_eq!(4, check_count);
     }
 
     #[test]
