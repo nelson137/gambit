@@ -1,11 +1,4 @@
-use bevy::{
-    ecs::system::SystemParam,
-    feathers,
-    input_focus::tab_navigation::TabIndex,
-    prelude::*,
-    text::{self, TextSection},
-    ui, ui_widgets,
-};
+use bevy::{ecs::system::SystemParam, feathers, prelude::*, text, ui, ui_widgets};
 
 use crate::{
     game::LoadGame,
@@ -107,32 +100,11 @@ struct SideToMoveRadioButtonBlack;
 #[derive(Component, Clone, Copy, Default)]
 struct EnPassantCheckbox;
 
-/// The en passant file menu: the "File" button and its popup.
+/// The en passant file select.
 #[derive(Component, Clone, Copy, Default)]
-struct EnPassantMenu;
+struct EnPassantFileSelect;
 
-/// The "File" button of the en passant file menu, which opens its popup.
-#[derive(Component, Clone, Copy, Default)]
-struct EnPassantMenuButton;
-
-/// The popup of the en passant file menu, which holds one option per file.
-#[derive(Component, Clone, Copy, Default)]
-struct EnPassantMenuPopup;
-
-/// An option of the en passant file menu, with the file that it selects.
-#[derive(Component, Clone, Copy, Debug)]
-struct EnPassantMenuOption(chess::File);
-
-impl Default for EnPassantMenuOption {
-    fn default() -> Self {
-        Self(chess::File::A)
-    }
-}
-
-/// The label that shows the selected en passant file.
-#[derive(Component, Clone, Copy, Default)]
-struct EnPassantFileLabel;
-
+/// The captions of the options of the en passant file select.
 static EN_PASSANT_FILE_LABELS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
 #[derive(Component, Clone, Copy, Default)]
@@ -173,9 +145,7 @@ struct FenInputMenuControls<'w, 's> {
     q_side_to_move_button_white: ControlQuery<'w, 's, SideToMoveRadioButtonWhite>,
     q_side_to_move_button_black: ControlQuery<'w, 's, SideToMoveRadioButtonBlack>,
     q_en_passant_checkbox: ControlQuery<'w, 's, EnPassantCheckbox>,
-    q_en_passant_menu: ControlQuery<'w, 's, EnPassantMenu>,
-    q_en_passant_menu_button: ControlQuery<'w, 's, EnPassantMenuButton>,
-    q_en_passant_file_label: ControlQuery<'w, 's, EnPassantFileLabel>,
+    q_en_passant_file_select: ControlQuery<'w, 's, EnPassantFileSelect>,
     q_castle_checkbox_white_kingside: ControlQuery<'w, 's, CastleRightsWhiteKingsideCheckbox>,
     q_castle_checkbox_white_queenside: ControlQuery<'w, 's, CastleRightsWhiteQueensideCheckbox>,
     q_castle_checkbox_black_kingside: ControlQuery<'w, 's, CastleRightsBlackKingsideCheckbox>,
@@ -185,6 +155,7 @@ struct FenInputMenuControls<'w, 's> {
     q_load_button: ControlQuery<'w, 's, LoadButton>,
     q_children: Query<'w, 's, &'static Children>,
     q_editable_text: Query<'w, 's, &'static text::EditableText>,
+    q_select_options: Query<'w, 's, &'static feathers::controls::OptionIndex>,
 
     #[cfg(test)]
     fen_parse_count: ResMut<'w, FenParseCount>,
@@ -220,9 +191,9 @@ impl FenInputMenuControls<'_, '_> {
     ///
     /// A blur commits the value, and so does Enter in the FEN text input. So does every handler
     /// that a press can reach while the FEN text input has focus: the radio, checkbox, and file
-    /// menu handlers, the drag handlers of the number inputs, and the load button. They cannot rely
-    /// on the blur having run. A press moves the focus, but the blur is only processed later in
-    /// that frame. A control's change fires on release, and a drag can start in the frame of its
+    /// select handlers, the drag handlers of the number inputs, and the load button. They cannot
+    /// rely on the blur having run. A press moves the focus, but the blur is only processed later
+    /// in that frame. A control's change fires on release, and a drag can start in the frame of its
     /// press. If either lands in the frame of the press, the handler would otherwise build on a
     /// state that does not include the typed FEN, and overwrite the value.
     ///
@@ -347,11 +318,18 @@ impl FenInputMenuControls<'_, '_> {
     }
 }
 
-// En Passant Checkbox & Menu
+// En Passant Checkbox & File Select
 impl FenInputMenuControls<'_, '_> {
+    /// Return the file that the given option of the en passant file select selects, or `None` when
+    /// given an entity that is not an option.
+    fn en_passant_file_option(&self, entity: Entity) -> Option<chess::File> {
+        let index = self.q_select_options.get(entity).ok()?;
+        Some(chess::File::from_index(index.0))
+    }
+
     fn set_en_passant(&mut self, file: Option<chess::File>) {
         self.set_en_passant_checkbox(file.is_some());
-        self.set_en_passant_menu(file);
+        self.set_en_passant_file_select(file);
     }
 
     fn set_en_passant_checkbox(&mut self, enabled: bool) {
@@ -364,31 +342,25 @@ impl FenInputMenuControls<'_, '_> {
         }
     }
 
-    /// Show the en passant file menu and the file label with `file` selected, or hide both when
+    /// Show the en passant file select with the option of the given file selected, or hide it when
     /// given `None`.
     ///
-    /// Make the menu button a tab stop only while the menu shows.
-    fn set_en_passant_menu(&mut self, file: Option<chess::File>) {
+    /// A hidden select keeps the option that it had selected.
+    fn set_en_passant_file_select(&mut self, file: Option<chess::File>) {
+        let select = self.q_en_passant_file_select.single().unwrap();
+
         let visibility = if file.is_some() { Visibility::Visible } else { Visibility::Hidden };
-        let tab_index = TabIndex(-(file.is_none() as i32));
-
-        let entity = self.q_en_passant_menu.single().unwrap();
-        self.commands.entity(entity).insert(visibility);
-
-        // Skip the menu button if it is not visible.
-        let entity = self.q_en_passant_menu_button.single().unwrap();
-        self.commands.entity(entity).insert(tab_index);
-
-        let entity = self.q_en_passant_file_label.single().unwrap();
-        self.commands.entity(entity).insert(visibility);
+        self.commands.entity(select).insert(visibility);
 
         if let Some(file) = file {
-            self.commands.queue(move |world: &mut World| {
-                let mut entity = world.entity_mut(entity);
-                let mut text = entity.get_mut::<Text>().unwrap();
-                let text = text.get_text_mut();
-                text.replace_range(.., EN_PASSANT_FILE_LABELS[file.to_index()]);
-            });
+            for option in self.q_children.iter_descendants(select) {
+                let Some(option_file) = self.en_passant_file_option(option) else { continue };
+                if option_file == file {
+                    self.commands.entity(option).insert(ui::Selected);
+                } else {
+                    self.commands.entity(option).remove::<ui::Selected>();
+                }
+            }
         }
     }
 }
@@ -639,7 +611,7 @@ fn ui_row_fen() -> impl Scene {
 // FEN Text Input
 //
 // The input's value is parsed when it is committed, and the state, the position controls, and the
-// value only change together. A blur commits the value. So do the radio, checkbox, file menu and
+// value only change together. A blur commits the value. So do the radio, checkbox, file select and
 // load button handlers: see `FenInputMenuControls::commit_fen`. A commit does nothing if the value
 // is the same as the last commit. Enter commits the value and then loads the game if the FEN is
 // valid, which is what the load button does.
@@ -769,27 +741,6 @@ fn on_side_to_move_change(
 }
 
 fn ui_row_en_passant() -> impl Scene {
-    fn file_button(file: chess::File) -> impl Scene {
-        let caption = EN_PASSANT_FILE_LABELS[file.to_index()];
-
-        let on_activate = move |_: On<ui_widgets::Activate>,
-                                mut state: ResMut<FenInputMenuState>,
-                                mut controls: FenInputMenuControls| {
-            controls.commit_fen(&mut state);
-
-            state.set_en_passant_file(Some(file));
-            controls.show_state(&state);
-        };
-
-        bsn! {
-            EnPassantMenuOption(file)
-            @feathers::controls::FeathersMenuItem {
-                @caption: bsn! { Text(caption) feathers::theme::ThemedText }
-            }
-            on(on_activate)
-        }
-    }
-
     bsn! {
         Node {
             display: Display::Flex,
@@ -805,42 +756,16 @@ fn ui_row_en_passant() -> impl Scene {
             on(ui_widgets::checkbox_self_update)
             on(on_en_passant_checkbox_change)
             --
-            EnPassantMenu
-            @feathers::controls::FeathersMenu
+            EnPassantFileSelect
+            @feathers::controls::FeathersSelect {
+                @options: feathers::controls::list_rows_from_strings(EN_PASSANT_FILE_LABELS, None),
+            }
+            Node {
+                margin: { item_gap().left() },
+                width: px(44),
+            }
             Visibility::Hidden
-            Children [
-                EnPassantMenuButton
-                @feathers::controls::FeathersMenuButton {
-                    @caption: bsn! { Text("File") feathers::theme::ThemedText }
-                }
-                Node { margin: { item_gap().left() } }
-                TabIndex(-1)
-                --
-                EnPassantMenuPopup
-                @feathers::controls::FeathersMenuPopup
-                Children [
-                    @file_button(chess::File::A)
-                    --
-                    @file_button(chess::File::B)
-                    --
-                    @file_button(chess::File::C)
-                    --
-                    @file_button(chess::File::D)
-                    --
-                    @file_button(chess::File::E)
-                    --
-                    @file_button(chess::File::F)
-                    --
-                    @file_button(chess::File::G)
-                    --
-                    @file_button(chess::File::H)
-                ]
-            ]
-            --
-            EnPassantFileLabel
-            @feathers::display::label_dim("A")
-            Node { margin: { item_gap().left() } }
-            Visibility::Hidden
+            on(on_en_passant_file_select_change)
         ]
     }
 }
@@ -854,6 +779,19 @@ fn on_en_passant_checkbox_change(
 
     state.set_en_passant_file(change.value.then_some(chess::File::A));
     controls.show_state(&state);
+}
+
+fn on_en_passant_file_select_change(
+    change: On<ui_widgets::ValueChange<Entity>>,
+    mut state: ResMut<FenInputMenuState>,
+    mut controls: FenInputMenuControls,
+) {
+    controls.commit_fen(&mut state);
+
+    if let Some(file) = controls.en_passant_file_option(change.value) {
+        state.set_en_passant_file(Some(file));
+        controls.show_state(&state);
+    }
 }
 
 fn ui_row_castle_rights() -> impl Scene {

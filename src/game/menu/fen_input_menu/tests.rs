@@ -8,7 +8,7 @@ use bevy::{
         keyboard::{Key, KeyboardInput},
     },
     input_focus::{FocusCause, InputFocus},
-    ui_widgets::{Activate, ValueChange},
+    ui_widgets::{Activate, ListBox, ValueChange},
     window::PrimaryWindow,
 };
 
@@ -390,14 +390,13 @@ impl TestBed {
             self.get_en_passant_checkbox(),
             "en passant checkbox | case: {case}"
         );
-        assert_eq!(vis, self.get_en_passant_file_menu_vis(), "en passant menu | case: {case}");
-        assert_eq!(vis, self.get_en_passant_file_label_vis(), "en passant label | case: {case}");
-        if let Some(file) = file {
-            assert_eq!(
-                format!("{file:?}"),
-                self.get_en_passant_file_label(),
-                "en passant file | case: {case}"
-            );
+        assert_eq!(
+            vis,
+            self.get_en_passant_file_select_vis(),
+            "en passant file select | case: {case}"
+        );
+        if file.is_some() {
+            assert_eq!(file, self.get_en_passant_file_select(), "en passant file | case: {case}");
         }
 
         let white = expected.bb.get_castle_rights(chess::Color::White);
@@ -498,29 +497,36 @@ impl TestBed {
         self.element_set_checkbox::<EnPassantCheckbox>(checked);
     }
 
-    fn get_en_passant_file_menu_vis(&mut self) -> Visibility {
-        *self.element_mut::<EnPassantMenu>().get::<Visibility>().unwrap()
+    fn get_en_passant_file_select_vis(&mut self) -> Visibility {
+        *self.element_mut::<EnPassantFileSelect>().get::<Visibility>().unwrap()
     }
 
+    /// Return the file of the option that is selected in the en passant file select, or `None`
+    /// unless exactly one option is selected.
+    fn get_en_passant_file_select(&mut self) -> Option<chess::File> {
+        let world = self.app.world_mut();
+        let mut q_selected =
+            world.query_filtered::<&feathers::controls::OptionIndex, With<ui::Selected>>();
+        q_selected.single(world).ok().map(|index| chess::File::from_index(index.0))
+    }
+
+    /// Select the option of the given file in the en passant file select.
+    ///
+    /// The test bed has no pointer, so send what the list of the select sends for a click on an
+    /// option: a change to that option.
     fn set_en_passant_file(&mut self, file: chess::File) {
         let world = self.app.world_mut();
-        let mut state = SystemState::<(
-            Single<&Children, With<EnPassantMenuPopup>>,
-            Query<(Entity, &EnPassantMenuOption)>,
-        )>::new(world);
-        let (popup_children, q_options) = state.get(world).unwrap();
-        let mut options = q_options.iter_many(*popup_children).matched();
-        let target = options.find(|o| o.1.0 == file).unwrap();
-        world.entity_mut(target.0).trigger(|entity| Activate { entity });
+        let mut q_options = world.query::<(Entity, &feathers::controls::OptionIndex)>();
+        let mut options = q_options.iter(world);
+        let (option, _) = options.find(|(_, index)| index.0 == file.to_index()).unwrap();
+        let mut q_list = world.query_filtered::<Entity, With<ListBox>>();
+        let list = q_list.single(world).unwrap();
+        world.entity_mut(list).trigger(|source| ValueChange {
+            source,
+            value: option,
+            is_final: true,
+        });
         self.update(1);
-    }
-
-    fn get_en_passant_file_label_vis(&mut self) -> Visibility {
-        *self.element_mut::<EnPassantFileLabel>().get::<Visibility>().unwrap()
-    }
-
-    fn get_en_passant_file_label(&mut self) -> String {
-        self.element_mut::<EnPassantFileLabel>().get::<Text>().unwrap().0.clone()
     }
 
     fn get_castle_rights_w_k(&mut self) -> bool {
@@ -1653,17 +1659,16 @@ mod en_passant {
     ///
     /// 1. A label.
     /// 2. The expected en passant file in the state after the edit.
-    /// 3. The expected visibility of the file menu button and label after the edit.
-    /// 4. The expected text of the file label after the edit.
-    /// 5. A closure that applies the edit.
+    /// 3. The expected visibility of the file select after the edit.
+    /// 4. A closure that applies the edit.
     ///
-    /// The non-default FEN has en passant on file E, so the edits start with the file menu, which
+    /// The non-default FEN has en passant on file E, so the edits start with the file select, which
     /// is showing, and uncheck the checkbox before they check it.
-    const CASES: [(&str, Option<chess::File>, Visibility, &str, fn(&mut TestBed)); 4] = [
-        ("file B", Some(B), Visible, "B", |t| t.set_en_passant_file(B)),
-        ("file H", Some(H), Visible, "H", |t| t.set_en_passant_file(H)),
-        ("uncheck", None, Hidden, "", |t| t.set_en_passant_checkbox(false)),
-        ("check", Some(A), Visible, "A", |t| t.set_en_passant_checkbox(true)),
+    const CASES: [(&str, Option<chess::File>, Visibility, fn(&mut TestBed)); 4] = [
+        ("file B", Some(B), Visible, |t| t.set_en_passant_file(B)),
+        ("file H", Some(H), Visible, |t| t.set_en_passant_file(H)),
+        ("uncheck", None, Hidden, |t| t.set_en_passant_checkbox(false)),
+        ("check", Some(A), Visible, |t| t.set_en_passant_checkbox(true)),
     ];
 
     #[test]
@@ -1671,7 +1676,7 @@ mod en_passant {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for (case, expected_file, _, _, act) in CASES {
+        for (case, expected_file, _, act) in CASES {
             let expected_fen = FenBuilder::non_default().en_passant(expected_file);
 
             act(&mut test_bed);
@@ -1682,28 +1687,28 @@ mod en_passant {
     }
 
     #[test]
-    fn updates_file_menu_on_interaction() {
+    fn updates_file_select_visibility_on_interaction() {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for (case, _, expected_vis, _, act) in CASES {
+        for (case, _, expected_vis, act) in CASES {
             act(&mut test_bed);
 
-            assert_eq!(expected_vis, test_bed.get_en_passant_file_menu_vis(), "case: {case}");
+            assert_eq!(expected_vis, test_bed.get_en_passant_file_select_vis(), "case: {case}");
         }
     }
 
     #[test]
-    fn updates_file_label_on_interaction() {
+    fn updates_selected_file_on_interaction() {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for (case, _, expected_vis, expected_label, act) in CASES {
+        for (case, expected_file, _, act) in CASES {
             act(&mut test_bed);
 
-            assert_eq!(expected_vis, test_bed.get_en_passant_file_label_vis(), "case: {case}");
-            if expected_vis == Visible {
-                assert_eq!(expected_label, test_bed.get_en_passant_file_label(), "case: {case}");
+            // A hidden file select keeps the file that it had selected.
+            if expected_file.is_some() {
+                assert_eq!(expected_file, test_bed.get_en_passant_file_select(), "case: {case}");
             }
         }
     }
@@ -1713,7 +1718,7 @@ mod en_passant {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for (case, expected_file, _, _, act) in CASES {
+        for (case, expected_file, _, act) in CASES {
             let expected_fen = FenBuilder::non_default().en_passant(expected_file);
 
             act(&mut test_bed);
@@ -1727,7 +1732,7 @@ mod en_passant {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for (case, expected_file, _, _, act) in CASES {
+        for (case, expected_file, _, act) in CASES {
             let expected_fen = FenBuilder::non_default().en_passant(expected_file);
 
             test_bed.commit_fen_input_value("abc");
@@ -2660,7 +2665,7 @@ mod load_button {
 mod tab_navigation {
     use super::*;
 
-    /// The controls that the Tab key stops at while the en passant file menu is hidden, in order.
+    /// The controls that the Tab key stops at while the en passant file select is hidden, in order.
     ///
     /// Each entry holds:
     ///
@@ -2736,13 +2741,14 @@ mod tab_navigation {
     }
 
     #[test]
-    fn tab_stops_at_en_passant_file_menu_only_while_it_shows() {
+    fn tab_stops_at_en_passant_file_select_only_while_it_shows() {
         let mut test_bed = TestBed::new();
 
-        // Whether en passant is checked, then the control that Tab moves to from the checkbox.
+        // Whether en passant is checked, then the control that Tab moves to from the checkbox. The
+        // tab stop of the file select is its button.
         let cases: [(&str, bool, fn(&mut TestBed) -> Entity); 3] = [
             ("unchecked", false, |t| t.element_id::<CastleRightsWhiteKingsideCheckbox>()),
-            ("checked", true, |t| t.element_id::<EnPassantMenuButton>()),
+            ("checked", true, |t| t.element_id::<feathers::controls::FeathersMenuButton>()),
             ("unchecked again", false, |t| t.element_id::<CastleRightsWhiteKingsideCheckbox>()),
         ];
 
