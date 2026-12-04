@@ -5,7 +5,7 @@ use bevy::{camera::visibility::VisibilitySystems, prelude::*, ui::UiSystems};
 use crate::utils::normal_text_font;
 
 use super::{
-    board::{CaptureState, PieceColor, PieceType},
+    board::{CaptureState, CaptureSystems, PieceColor, PieceType},
     consts::{CAPTURES_PANEL_HEIGHT, UI_GAP_VAL},
 };
 
@@ -14,13 +14,16 @@ pub struct UiPanelsPlugin;
 impl Plugin for UiPanelsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CaptureImages>();
-        // The observers of the synced components change the layout, the text and the visibility of
-        // their entities, so sync before the systems that read those.
+        // The capture state is synced with the board state in the same schedule, so sync after it
+        // to show a change in the frame that it happens. The observers of the synced components
+        // change the layout, the text and the visibility of their entities, so sync before the
+        // systems that read those.
         app.add_systems(
             PostUpdate,
             (
                 (sync_capture_counts, sync_material_advantages)
                     .run_if(resource_exists_and_changed::<CaptureState>)
+                    .after(CaptureSystems)
                     .before(UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
                 captures_images_sizes.before(UiSystems::Layout),
@@ -176,7 +179,7 @@ pub struct MaterialAdvantageLabel(PieceColor);
 /// "+3", and show the label, or hide the label when the advantage is `None`.
 #[derive(Component, Clone, Copy, Default, Deref)]
 #[component(immutable)]
-pub struct MaterialAdvantage(pub Option<u8>);
+pub struct MaterialAdvantage(pub Option<u16>);
 
 impl MaterialAdvantage {
     fn on_insert(
@@ -367,10 +370,7 @@ impl FromWorld for CaptureImages {
 mod tests {
     use bevy::asset::AssetPath;
 
-    use crate::{
-        game::board::{CapStatePatch, CapStateUpdate},
-        utils::GameTestPlugin,
-    };
+    use crate::utils::GameTestPlugin;
 
     use super::*;
 
@@ -497,16 +497,10 @@ mod tests {
 
         #[test]
         fn sets_count_of_every_capture_display_from_capture_state() {
+            // White has captured three pawns and a knight, and Black five pawns and both rooks.
+            let board = "r1bqkbnr/ppppp3/8/8/8/8/PPP5/1NBQKBN1 w - - 0 1".parse().unwrap();
             let mut app = build_app();
-            let mut capture_state = app.world_mut().resource_mut::<CaptureState>();
-            for (color, typ, count) in [
-                (PieceColor::WHITE, PieceType::PAWN, 3),
-                (PieceColor::WHITE, PieceType::KNIGHT, 1),
-                (PieceColor::BLACK, PieceType::PAWN, 5),
-                (PieceColor::BLACK, PieceType::ROOK, 2),
-            ] {
-                capture_state.patch(CapStateUpdate::new(color, typ, CapStatePatch::Set(count)));
-            }
+            app.insert_resource(CaptureState::from_board(&board));
 
             app.update();
 
@@ -542,34 +536,31 @@ mod tests {
         /// Each case holds:
         ///
         /// 1. A label.
-        /// 2. The expected material advantage of White's material advantage label after the edit.
-        /// 3. The expected material advantage of Black's material advantage label after the edit.
-        /// 4. A closure that applies the edit to the capture state.
+        /// 2. The expected material advantage of White's material advantage label.
+        /// 3. The expected material advantage of Black's material advantage label.
+        /// 4. The FEN of the board that the capture state is set from.
         ///
-        /// The edits build on each other: White takes the lead, Black draws level, and then Black
+        /// The boards build on each other: White takes the lead, Black draws level, and then Black
         /// takes the lead.
-        const CASES: [(&str, Option<u8>, Option<u8>, fn(&mut CaptureState)); 3] = [
-            ("White captures a rook", Some(5), None, |s| {
-                s.patch(CapStateUpdate::new(
-                    PieceColor::WHITE,
-                    PieceType::ROOK,
-                    CapStatePatch::Increment,
-                ))
-            }),
-            ("Black captures a rook", None, None, |s| {
-                s.patch(CapStateUpdate::new(
-                    PieceColor::BLACK,
-                    PieceType::ROOK,
-                    CapStatePatch::Increment,
-                ))
-            }),
-            ("Black captures a pawn", None, Some(1), |s| {
-                s.patch(CapStateUpdate::new(
-                    PieceColor::BLACK,
-                    PieceType::PAWN,
-                    CapStatePatch::Increment,
-                ))
-            }),
+        const CASES: [(&str, Option<u16>, Option<u16>, &str); 3] = [
+            (
+                "White has captured a rook",
+                Some(5),
+                None,
+                "1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "Black has captured a rook too",
+                None,
+                None,
+                "1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w - - 0 1",
+            ),
+            (
+                "Black has captured a pawn as well",
+                None,
+                Some(1),
+                "1nbqkbnr/pppppppp/8/8/8/8/1PPPPPPP/RNBQKBN1 w - - 0 1",
+            ),
         ];
 
         #[test]
@@ -578,8 +569,8 @@ mod tests {
             let white_label = find_material_advantage_label(app.world_mut(), PieceColor::WHITE);
             let black_label = find_material_advantage_label(app.world_mut(), PieceColor::BLACK);
 
-            for (case, expected_white, expected_black, act) in CASES {
-                act(&mut app.world_mut().resource_mut::<CaptureState>());
+            for (case, expected_white, expected_black, fen) in CASES {
+                app.insert_resource(CaptureState::from_board(&fen.parse().unwrap()));
 
                 app.update();
 

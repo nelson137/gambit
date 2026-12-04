@@ -4,8 +4,8 @@ use chess::File;
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
 use super::{
-    BoardState, Captured, GameStatus, PieceColor, PieceMeta, PieceType, PiecesMap, PromotedPawn,
-    PromotingPiece, Square, TilesMap,
+    BoardState, Captured, GameStatus, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece,
+    Square, TilesMap,
 };
 
 #[derive(EntityEvent, Debug, PartialEq, Eq)]
@@ -51,7 +51,6 @@ pub fn move_piece(
         // Update the piece type and texture
         meta.typ = promo_typ;
         image.image = asset_server.load(meta.asset_path());
-        commands.entity(entity).insert(PromotedPawn);
     } else if typ == PieceType::PAWN && to_sq.get_rank() == color.to_their_backrank() {
         // Start promotion
         commands.entity(entity).insert(PromotingPiece::new(from_sq, to_sq));

@@ -2,12 +2,9 @@ use std::ops::{Index, IndexMut};
 
 use bevy::prelude::*;
 
-use crate::game::{
-    LoadGame,
-    board::{PieceColor, PieceType},
-};
+use crate::game::board::{PieceColor, PieceType};
 
-use super::{BoardPlugin, PieceMeta, PromotedPawn};
+use super::{BoardPlugin, BoardState, PieceMeta};
 
 #[derive(Debug)]
 pub struct CapturePlugin;
@@ -20,35 +17,64 @@ impl Plugin for CapturePlugin {
 
         // Resources
         app.init_resource::<CaptureState>();
-        // Observers
-        app.add_observer(load_capture_state);
+        // Systems
+        app.add_systems(
+            PostUpdate,
+            sync_capture_state.run_if(resource_changed::<BoardState>).in_set(CaptureSystems),
+        );
     }
 }
+
+/// The systems that keep the capture state in sync with the board state.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CaptureSystems;
 
 pub const CAPTURABLE_PIECES: [PieceType; chess::NUM_PIECES - 1] =
     [PieceType::PAWN, PieceType::KNIGHT, PieceType::BISHOP, PieceType::ROOK, PieceType::QUEEN];
 
 /// The captures of both players.
 ///
+/// The capture state only depends on the pieces on the board, not on the moves that led to them. A
+/// player has captured the pieces that the opponent is missing from the set that it started with.
+/// A promotion therefore adds a pawn to the captures of the opponent, and removes a piece of the
+/// type that the pawn promotes to when the opponent has captured one. A piece beyond the starting
+/// set is not a capture, even after it is taken.
+///
 /// The captures are indexed by the color of the player who made them, then by the type of the
 /// captured pieces.
-#[derive(Resource, Default, Deref, DerefMut)]
+#[derive(Resource, Clone, Default, PartialEq, Eq, Deref, DerefMut)]
 pub struct CaptureState([ColorCaptureState; 2]);
 
 impl CaptureState {
-    pub fn get_advantage(&self) -> Option<(PieceColor, u8)> {
-        match self[PieceColor::WHITE].score as i16 - self[PieceColor::BLACK].score as i16 {
-            adv if adv > 0 => Some((PieceColor::WHITE, adv as u8)),
-            adv if adv < 0 => Some((PieceColor::BLACK, -adv as u8)),
-            _ => None,
+    /// Return the capture state of the given board.
+    pub fn from_board(board: &chess::Board) -> Self {
+        let mut capture_state = Self::default();
+
+        for color in chess::ALL_COLORS {
+            let color_bb = *board.color_combined(color);
+            let color = PieceColor(color);
+
+            for typ in CAPTURABLE_PIECES {
+                let piece_bb = *board.pieces(typ.into());
+                let count = (color_bb & piece_bb).popcnt() as u8;
+                // The opponent has captured the pieces that are missing from the starting set. No
+                // piece is missing when there are more pieces than the starting set.
+                capture_state[!color][typ].count = typ.num_pieces().saturating_sub(count);
+                capture_state[color].score += typ.value() as u16 * count as u16;
+            }
         }
+
+        capture_state
     }
 
-    pub fn patch(&mut self, update: CapStateUpdate) {
-        let color_caps = &mut self[update.color];
-        color_caps[update.typ].patch(update.patch);
-        color_caps.score =
-            CAPTURABLE_PIECES.into_iter().map(|typ| typ.value() * color_caps[typ].count).sum();
+    /// Return the color of the player whose score is higher and the difference of the scores, or
+    /// `None` when the scores are equal.
+    pub fn get_advantage(&self) -> Option<(PieceColor, u16)> {
+        match self[PieceColor::WHITE].score as i32 - self[PieceColor::BLACK].score as i32 {
+            adv if adv > 0 => Some((PieceColor::WHITE, adv as u16)),
+            adv if adv < 0 => Some((PieceColor::BLACK, -adv as u16)),
+            _ => None,
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -85,14 +111,15 @@ impl IndexMut<PieceColor> for CaptureState {
     }
 }
 
-/// The captures of one player, indexed by the type of the captured pieces.
-#[derive(Clone, Default, Deref, DerefMut)]
+/// The captures and the score of one player. The captures are indexed by the type of the captured
+/// pieces.
+#[derive(Clone, Default, PartialEq, Eq, Deref, DerefMut)]
 pub struct ColorCaptureState {
     /// The captures of each capturable piece type.
     #[deref]
     piece_captures: [PieceCaptureState; CAPTURABLE_PIECES.len()],
-    /// The sum of the values of the captured pieces.
-    score: u8,
+    /// The sum of the values of the player's own pieces on the board.
+    score: u16,
 }
 
 impl Index<PieceType> for ColorCaptureState {
@@ -110,134 +137,283 @@ impl IndexMut<PieceType> for ColorCaptureState {
 }
 
 /// The captures of one piece type by one player.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PieceCaptureState {
     /// The count of the captured pieces.
     pub count: u8,
 }
 
-impl PieceCaptureState {
-    /// Apply the given patch to the count.
-    fn patch(&mut self, patch: CapStatePatch) {
-        match patch {
-            CapStatePatch::Increment => self.count += 1,
-            CapStatePatch::Set(count) => self.count = count,
-        }
-    }
-}
-
-fn load_capture_state(load_game: On<LoadGame>, mut commands: Commands) {
-    let board = &load_game.board;
-    let kings_bb = board.pieces(chess::Piece::King);
-
-    for color in chess::ALL_COLORS {
-        let opponent_pieces_bb = *board.color_combined(!color) & !kings_bb;
-        let color = PieceColor(color);
-
-        for typ in CAPTURABLE_PIECES {
-            let opponent_pieces_of_type = opponent_pieces_bb & *board.pieces(typ.into());
-            let captured_count = typ.num_pieces() - opponent_pieces_of_type.popcnt() as u8;
-            let patch = CapStatePatch::Set(captured_count);
-            commands.queue(CapStateUpdate::new(color, typ, patch));
-        }
-    }
-}
-
-/// Change the count of the pieces of one type that a player has captured.
-#[derive(Clone, Copy, Debug)]
-pub struct CapStateUpdate {
-    /// The color of the player who made the captures.
-    color: PieceColor,
-    /// The type of the captured pieces.
-    typ: PieceType,
-    /// The change to the count.
-    patch: CapStatePatch,
-}
-
-impl CapStateUpdate {
-    pub fn new(color: PieceColor, typ: PieceType, patch: CapStatePatch) -> Self {
-        Self { color, typ, patch }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum CapStatePatch {
-    Increment,
-    Set(u8),
-}
-
-impl Command for CapStateUpdate {
-    type Out = ();
-
-    fn apply(self, world: &mut World) -> Self::Out {
-        trace!(side = ?self.color, typ = ?self.typ, action = ?self.patch, "Update capture state");
-
-        world.resource_mut::<CaptureState>().patch(self);
-    }
+/// Set the capture state to that of the board, unless it already is. Run when the board state has
+/// changed.
+fn sync_capture_state(board_state: Res<BoardState>, mut capture_state: ResMut<CaptureState>) {
+    capture_state.set_if_neq(CaptureState::from_board(board_state.board()));
 }
 
 #[derive(EntityEvent)]
 pub struct Captured(pub Entity);
 
-pub fn on_piece_captured(
-    captured: On<Captured>,
-    mut commands: Commands,
-    mut q_data: Query<(&PieceMeta, Has<PromotedPawn>, &mut Visibility)>,
-) {
-    let Ok((&PieceMeta { mut color, typ }, is_promoted_pawn, mut vis)) = q_data.get_mut(captured.0)
-    else {
-        return;
-    };
-    trace!(?color, ?typ, is_promoted_pawn, "Capture piece");
-
-    // A promoted pawn is captured as the pawn that it started as
-    let typ = if is_promoted_pawn { PieceType::PAWN } else { typ };
+pub fn on_piece_captured(captured: On<Captured>, mut q_data: Query<(&PieceMeta, &mut Visibility)>) {
+    let Ok((&PieceMeta { color, typ }, mut vis)) = q_data.get_mut(captured.0) else { return };
+    trace!(?color, ?typ, "Capture piece");
 
     *vis = Visibility::Hidden;
-
-    // The count needs to be updated for the player who performed the capture, i.e. the one whose
-    // color is the opposite of that of the captured piece.
-    color = !color;
-
-    commands.queue(CapStateUpdate::new(color, typ, CapStatePatch::Increment));
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        game::{
-            board::{MovePiece, PiecesMap, Square},
-            menu::test::TestMenuStateInGamePlugin,
-            ui::GameUiPlugin,
-        },
-        utils::GameTestPlugin,
-    };
-
     use super::*;
 
-    #[test]
-    fn captured_promoted_piece_counts_as_pawn() {
-        // White has already lost its queen, and Black captures the queen that White promotes to.
-        let mut app = App::new();
-        app.add_plugins(GameTestPlugin);
-        app.add_plugins(TestMenuStateInGamePlugin);
-        app.add_plugins(GameUiPlugin);
-        app.update();
-        let board = "1r5k/P7/8/8/8/8/8/7K w - - 0 1".parse().unwrap();
-        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
-        app.update();
-        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
-        let rook = app.world().resource::<PiecesMap>().at(Square::B8);
-        let promotion = Some(PieceType::QUEEN);
-        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
-        app.update();
+    mod from_board {
+        use super::*;
 
-        app.world_mut().trigger(MovePiece::new(rook, Square::B8, Square::A8, None, false));
+        /// Test cases for the capture state of a board.
+        ///
+        /// Each case holds:
+        ///
+        /// 1. A label.
+        /// 2. The expected counts of White's captures, in the order of `CAPTURABLE_PIECES`.
+        /// 3. The expected counts of Black's captures, in the order of `CAPTURABLE_PIECES`.
+        /// 4. The expected advantage.
+        /// 5. The FEN of the board.
+        const CASES: [(&str, [u8; 5], [u8; 5], Option<(PieceColor, u16)>, &str); 12] = [
+            (
+                "Starting position",
+                [0, 0, 0, 0, 0],
+                [0, 0, 0, 0, 0],
+                None,
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            ),
+            (
+                "White is missing a pawn",
+                [0, 0, 0, 0, 0],
+                [1, 0, 0, 0, 0],
+                Some((PieceColor::BLACK, 1)),
+                "rnbqkbnr/pppppppp/8/8/8/8/1PPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "White has promoted to a second queen",
+                [0, 0, 0, 0, 0],
+                [1, 0, 0, 0, 0],
+                Some((PieceColor::WHITE, 8)),
+                "rnbqkbnr/pppppppp/8/8/8/Q7/1PPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "White has promoted to a third knight",
+                [0, 0, 0, 0, 0],
+                [1, 0, 0, 0, 0],
+                Some((PieceColor::WHITE, 2)),
+                "rnbqkbnr/pppppppp/8/8/8/N7/1PPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "White has promoted to a second and a third queen",
+                [0, 0, 0, 0, 0],
+                [2, 0, 0, 0, 0],
+                Some((PieceColor::WHITE, 16)),
+                "rnbqkbnr/pppppppp/8/8/8/QQ6/2PPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "White has promoted to a third rook after losing its queen",
+                [0, 0, 0, 0, 0],
+                [1, 0, 0, 0, 1],
+                Some((PieceColor::BLACK, 5)),
+                "rnbqkbnr/pppppppp/8/8/8/R7/1PPPPPPP/RNB1KBNR w - - 0 1",
+            ),
+            (
+                "White has a second queen and is missing a rook",
+                [0, 0, 0, 0, 0],
+                [0, 0, 0, 1, 0],
+                Some((PieceColor::WHITE, 4)),
+                "rnbqkbnr/pppppppp/8/8/8/Q7/PPPPPPPP/1NBQKBNR w - - 0 1",
+            ),
+            (
+                "White has promoted to a second queen and Black is missing a rook",
+                [0, 0, 0, 1, 0],
+                [1, 0, 0, 0, 0],
+                Some((PieceColor::WHITE, 13)),
+                "1nbqkbnr/pppppppp/8/8/8/Q7/1PPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "Both players have promoted to a second queen",
+                [1, 0, 0, 0, 0],
+                [1, 0, 0, 0, 0],
+                None,
+                "rnbqkbnr/1ppppppp/q7/8/8/Q7/1PPPPPPP/RNBQKBNR w - - 0 1",
+            ),
+            (
+                "Only the kings are left",
+                [8, 2, 2, 2, 1],
+                [8, 2, 2, 2, 1],
+                None,
+                "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+            ),
+            (
+                "White has seven queens and Black only its king",
+                [8, 2, 2, 2, 1],
+                [8, 2, 2, 2, 0],
+                Some((PieceColor::WHITE, 63)),
+                "4k3/8/8/8/8/8/8/QQQQKQQQ w - - 0 1",
+            ),
+            (
+                "White has thirty-one queens and Black only its king",
+                [8, 2, 2, 2, 1],
+                [8, 2, 2, 2, 0],
+                Some((PieceColor::WHITE, 279)),
+                "4k3/8/8/8/QQQQQQQQ/QQQQQQQQ/QQQQQQQQ/QQQQKQQQ b - - 0 1",
+            ),
+        ];
 
-        app.update();
+        #[test]
+        fn counts_missing_pieces_and_compares_pieces_on_board() {
+            for (case, expected_white, expected_black, expected_advantage, fen) in CASES {
+                let board = fen.parse().unwrap();
 
-        let captures = &app.world().resource::<CaptureState>()[PieceColor::BLACK];
-        assert_eq!(8, captures[PieceType::PAWN].count);
-        assert_eq!(1, captures[PieceType::QUEEN].count);
+                let capture_state = CaptureState::from_board(&board);
+
+                let white =
+                    CAPTURABLE_PIECES.map(|typ| capture_state[PieceColor::WHITE][typ].count);
+                let black =
+                    CAPTURABLE_PIECES.map(|typ| capture_state[PieceColor::BLACK][typ].count);
+                assert_eq!(expected_white, white, "case: {case}");
+                assert_eq!(expected_black, black, "case: {case}");
+                assert_eq!(expected_advantage, capture_state.get_advantage(), "case: {case}");
+            }
+        }
+    }
+
+    mod sync_capture_state {
+        use crate::{
+            game::{
+                LoadGame,
+                board::{MovePiece, PiecesMap, Square},
+                menu::test::TestMenuStateInGamePlugin,
+                ui::GameUiPlugin,
+            },
+            utils::GameTestPlugin,
+        };
+
+        use super::*;
+
+        /// Build an app with the game UI, and load the board of the given FEN.
+        fn build_app(fen: &str) -> App {
+            let mut app = App::new();
+            app.add_plugins(GameTestPlugin);
+            app.add_plugins(TestMenuStateInGamePlugin);
+            app.add_plugins(GameUiPlugin);
+            app.update();
+            app.world_mut().trigger(LoadGame::in_game(fen.parse().unwrap(), 0, 1));
+            app.update();
+            app
+        }
+
+        #[test]
+        fn sets_capture_state_of_loaded_board() {
+            // White has two queens and seven pawns.
+            let app = build_app("rnbqkbnr/pppppppp/8/8/8/Q7/1PPPPPPP/RNBQKBNR w KQkq - 0 1");
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(1, capture_state[PieceColor::BLACK][PieceType::PAWN].count);
+            assert_eq!(0, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+            assert_eq!(Some((PieceColor::WHITE, 8)), capture_state.get_advantage());
+        }
+
+        #[test]
+        fn counts_captured_piece() {
+            let mut app = build_app("3rk3/8/8/8/8/8/8/3QK3 w - - 0 1");
+            let queen = app.world().resource::<PiecesMap>().at(Square::D1);
+
+            app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+            app.update();
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(2, capture_state[PieceColor::WHITE][PieceType::ROOK].count);
+            assert_eq!(Some((PieceColor::WHITE, 9)), capture_state.get_advantage());
+        }
+
+        #[test]
+        fn counts_promoted_pawn_as_captured() {
+            // White still has its queen, so the queen that it promotes to is a second one.
+            let mut app = build_app("7k/P7/8/8/8/8/8/3QK3 w - - 0 1");
+            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+
+            let promotion = Some(PieceType::QUEEN);
+            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(8, capture_state[PieceColor::BLACK][PieceType::PAWN].count);
+            assert_eq!(0, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+        }
+
+        #[test]
+        fn adds_piece_beyond_starting_set_to_advantage() {
+            // White still has its queen, so the queen that it promotes to is a second one.
+            let mut app = build_app("7k/P7/8/8/8/8/8/3QK3 w - - 0 1");
+            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+            let advantage = app.world().resource::<CaptureState>().get_advantage();
+            assert_eq!(Some((PieceColor::WHITE, 10)), advantage);
+
+            let promotion = Some(PieceType::QUEEN);
+            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            // The advantage grows by the value of the queen less that of the pawn.
+            let advantage = app.world().resource::<CaptureState>().get_advantage();
+            assert_eq!(Some((PieceColor::WHITE, 18)), advantage);
+        }
+
+        #[test]
+        fn removes_capture_of_piece_type_that_pawn_promotes_to() {
+            // White has already lost its queen.
+            let mut app = build_app("7k/P7/8/8/8/8/8/4K3 w - - 0 1");
+            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(1, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+
+            let promotion = Some(PieceType::QUEEN);
+            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(0, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+            assert_eq!(8, capture_state[PieceColor::BLACK][PieceType::PAWN].count);
+        }
+
+        #[test]
+        fn counts_no_capture_of_piece_beyond_starting_set() {
+            // White promotes to a second queen, and Black captures the queen that White started
+            // with.
+            let mut app = build_app("1r1rk3/P7/8/8/8/8/8/3QK3 w - - 0 1");
+            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+            let rook = app.world().resource::<PiecesMap>().at(Square::D8);
+            let promotion = Some(PieceType::QUEEN);
+            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            app.world_mut().trigger(MovePiece::new(rook, Square::D8, Square::D1, None, false));
+            app.update();
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(0, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+            assert_eq!(Some((PieceColor::BLACK, 1)), capture_state.get_advantage());
+        }
+
+        #[test]
+        fn counts_captured_promoted_piece_as_its_promoted_type() {
+            // White has already lost its queen, and Black captures the queen that White promotes
+            // to.
+            let mut app = build_app("1r5k/P7/8/8/8/8/8/7K w - - 0 1");
+            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+            let rook = app.world().resource::<PiecesMap>().at(Square::B8);
+            let promotion = Some(PieceType::QUEEN);
+            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            app.world_mut().trigger(MovePiece::new(rook, Square::B8, Square::A8, None, false));
+            app.update();
+
+            let capture_state = app.world().resource::<CaptureState>();
+            assert_eq!(8, capture_state[PieceColor::BLACK][PieceType::PAWN].count);
+            assert_eq!(1, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
+        }
     }
 }
