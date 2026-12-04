@@ -1,19 +1,11 @@
 use std::borrow::Borrow;
 
-use bevy::{ecs, feathers, prelude::*, text};
-
-use crate::game::consts;
+use bevy::{ecs, feathers, prelude::*};
 
 /// Return the text font of the game with the given size and weight.
 pub fn text_font(font_size: impl Into<FontSize>, weight: FontWeight) -> impl Scene {
     let font_size = font_size.into();
-    bsn! {
-        TextFont {
-            font: text::FontSourceTemplate::Handle(consts::FONT_PATH),
-            font_size,
-            weight,
-        }
-    }
+    bsn! { TextFont { font_size, weight } }
 }
 
 /// Return the inheritable font of the game with the given size and weight.
@@ -21,7 +13,7 @@ pub fn inheritable_font(font_size: impl Into<FontSize>, weight: FontWeight) -> i
     let font_size = font_size.into();
     bsn! {
         feathers::font_styles::InheritableFont {
-            font: consts::FONT_PATH,
+            font: { Handle::<Font>::default() },
             font_size,
             weight,
         }

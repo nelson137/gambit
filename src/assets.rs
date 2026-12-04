@@ -28,7 +28,6 @@ impl Plugin for GameAssetsPlugin {
         let embedded = app.world_mut().resource_mut::<EmbeddedAssetRegistry>();
 
         for (virtual_path, bytes) in [
-            asset_data!("fonts/Montserrat.ttf"),
             asset_data!("images/captures/black-bishops-1.png"),
             asset_data!("images/captures/black-bishops-2.png"),
             asset_data!("images/captures/black-knights-1.png"),
@@ -83,5 +82,38 @@ impl Plugin for GameAssetsPlugin {
         ] {
             embedded.insert_asset(Default::default(), &virtual_path, bytes);
         }
+
+        // Override the default font. A `TextFont` that provides no handle will use it.
+        //
+        // Not registered as an embedded asset because nothing needs to load it by path, all uses
+        // are implicit.
+        //
+        // Must be set during the plugin build phase. Bevy registers each font asset with the text
+        // system on the first frame in which the asset exists, and does not register it again when
+        // its data is replaced. Overriding the default font any later would have no effect.
+        let font = Font::from_bytes(include_bytes!("../assets/fonts/Montserrat.ttf").to_vec());
+        app.world_mut().resource_mut::<Assets<Font>>().insert(AssetId::default(), font).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::text::FontCx;
+
+    use super::*;
+
+    #[test]
+    fn default_font_is_font_of_game() {
+        let mut app = App::new();
+        app.add_plugins(crate::utils::GameTestPlugin);
+        app.add_plugins(GameAssetsPlugin);
+        // Bevy registers the font assets in `PostUpdate`.
+        app.update();
+
+        // The default font is the only font asset, so its family is the only one that is registered
+        // by name.
+        let mut font_cx = app.world_mut().resource_mut::<FontCx>();
+        assert!(font_cx.collection.family_id("Montserrat").is_some());
+        assert!(font_cx.collection.family_id("Fira Mono").is_none());
     }
 }
