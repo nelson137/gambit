@@ -96,11 +96,13 @@ mod tests {
     use crate::utils::GameTestPlugin;
 
     use super::{
-        board::CaptureState, menu::test::TestMenuStateInGamePlugin, panels::CapturesImage, *,
+        menu::test::TestMenuStateInGamePlugin,
+        panels::{CaptureCount, CaptureDisplay},
+        *,
     };
 
     #[test]
-    fn startup_fen_shows_capture_images() {
+    fn startup_fen_shows_capture_displays() {
         // Only the kings are left, so each player has captured every piece type.
         let fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
 
@@ -113,17 +115,14 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let mut q_captures_images = world.query::<(&CapturesImage, &Node, &ImageNode)>();
-        let captures_images: Vec<_> = q_captures_images.iter(world).collect();
-        let capture_state = world.resource::<CaptureState>();
+        let mut q_capture_displays = world.query::<(&CaptureDisplay, &CaptureCount, &Node)>();
+        let capture_displays: Vec<_> = q_capture_displays.iter(world).collect();
 
-        assert_eq!(10, captures_images.len());
-        for (&CapturesImage { color, typ }, node, image) in captures_images {
-            // The last image of a piece type shows all of its pieces.
-            let expected_image = capture_state[color][typ].image_handles.last();
-
+        assert_eq!(10, capture_displays.len());
+        for (&CaptureDisplay { color, typ }, count, node) in capture_displays {
+            // Every piece of a type is captured, so the count is the number of pieces of that type.
+            assert_eq!(typ.num_pieces(), count.0, "{color} {typ}");
             assert_eq!(Display::Flex, node.display, "{color} {typ}");
-            assert_eq!(expected_image, Some(&image.image), "{color} {typ}");
         }
     }
 }
