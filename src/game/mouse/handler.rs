@@ -73,7 +73,7 @@ pub(super) fn update_drag_container(
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[component(storage = "SparseSet")]
+#[component(immutable, storage = "SparseSet")]
 pub struct Dragging {
     pub original_square: Square,
 }

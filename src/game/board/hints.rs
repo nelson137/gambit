@@ -7,6 +7,7 @@ use crate::game::consts::z;
 use super::Square;
 
 #[derive(Component, Clone, Copy, Default)]
+#[component(immutable)]
 pub enum Hint {
     Move,
     #[default]

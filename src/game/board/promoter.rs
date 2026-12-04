@@ -121,7 +121,7 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
 pub struct PromotedPawn;
 
 #[derive(Component, Clone, Copy)]
-#[component(storage = "SparseSet")]
+#[component(immutable, storage = "SparseSet")]
 pub struct PromotingPiece {
     from_sq: Square,
     to_sq: Square,
