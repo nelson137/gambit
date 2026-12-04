@@ -2,7 +2,7 @@ use std::ops;
 
 use bevy::{camera::visibility::VisibilitySystems, prelude::*, ui::UiSystems};
 
-use crate::utils::text_font;
+use crate::{assets::embedded_asset_path, utils::text_font};
 
 use super::{
     board::{CaptureState, CaptureSystems, PieceColor, PieceType},
@@ -102,7 +102,7 @@ pub fn black_panel() -> impl Scene {
     panel(
         "TopPanel".into(),
         PieceColor::BLACK,
-        "images/profiles/black.png",
+        embedded_asset_path!("images/profiles/black.png"),
         "Black",
         UI_GAP_VAL.bottom(),
     )
@@ -112,7 +112,7 @@ pub fn white_panel() -> impl Scene {
     panel(
         "BottomPanel".into(),
         PieceColor::WHITE,
-        "images/profiles/white.png",
+        embedded_asset_path!("images/profiles/white.png"),
         "White",
         UI_GAP_VAL.top(),
     )
@@ -306,61 +306,65 @@ impl FromWorld for CaptureImages {
 
         state[PieceColor::BLACK][PieceType::PAWN].extend([
             default(),
-            asset_server.load("images/captures/white-pawns-1.png"),
-            asset_server.load("images/captures/white-pawns-2.png"),
-            asset_server.load("images/captures/white-pawns-3.png"),
-            asset_server.load("images/captures/white-pawns-4.png"),
-            asset_server.load("images/captures/white-pawns-5.png"),
-            asset_server.load("images/captures/white-pawns-6.png"),
-            asset_server.load("images/captures/white-pawns-7.png"),
-            asset_server.load("images/captures/white-pawns-8.png"),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-2.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-3.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-4.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-5.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-6.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-7.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-pawns-8.png")),
         ]);
         state[PieceColor::BLACK][PieceType::KNIGHT].extend([
             default(),
-            asset_server.load("images/captures/white-knights-1.png"),
-            asset_server.load("images/captures/white-knights-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/white-knights-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-knights-2.png")),
         ]);
         state[PieceColor::BLACK][PieceType::BISHOP].extend([
             default(),
-            asset_server.load("images/captures/white-bishops-1.png"),
-            asset_server.load("images/captures/white-bishops-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/white-bishops-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-bishops-2.png")),
         ]);
         state[PieceColor::BLACK][PieceType::ROOK].extend([
             default(),
-            asset_server.load("images/captures/white-rooks-1.png"),
-            asset_server.load("images/captures/white-rooks-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/white-rooks-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/white-rooks-2.png")),
         ]);
-        state[PieceColor::BLACK][PieceType::QUEEN]
-            .extend([default(), asset_server.load("images/captures/white-queen.png")]);
+        state[PieceColor::BLACK][PieceType::QUEEN].extend([
+            default(),
+            asset_server.load(embedded_asset_path!("images/captures/white-queen.png")),
+        ]);
 
         state[PieceColor::WHITE][PieceType::PAWN].extend([
             default(),
-            asset_server.load("images/captures/black-pawns-1.png"),
-            asset_server.load("images/captures/black-pawns-2.png"),
-            asset_server.load("images/captures/black-pawns-3.png"),
-            asset_server.load("images/captures/black-pawns-4.png"),
-            asset_server.load("images/captures/black-pawns-5.png"),
-            asset_server.load("images/captures/black-pawns-6.png"),
-            asset_server.load("images/captures/black-pawns-7.png"),
-            asset_server.load("images/captures/black-pawns-8.png"),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-2.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-3.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-4.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-5.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-6.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-7.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-pawns-8.png")),
         ]);
         state[PieceColor::WHITE][PieceType::KNIGHT].extend([
             default(),
-            asset_server.load("images/captures/black-knights-1.png"),
-            asset_server.load("images/captures/black-knights-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/black-knights-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-knights-2.png")),
         ]);
         state[PieceColor::WHITE][PieceType::BISHOP].extend([
             default(),
-            asset_server.load("images/captures/black-bishops-1.png"),
-            asset_server.load("images/captures/black-bishops-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/black-bishops-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-bishops-2.png")),
         ]);
         state[PieceColor::WHITE][PieceType::ROOK].extend([
             default(),
-            asset_server.load("images/captures/black-rooks-1.png"),
-            asset_server.load("images/captures/black-rooks-2.png"),
+            asset_server.load(embedded_asset_path!("images/captures/black-rooks-1.png")),
+            asset_server.load(embedded_asset_path!("images/captures/black-rooks-2.png")),
         ]);
-        state[PieceColor::WHITE][PieceType::QUEEN]
-            .extend([default(), asset_server.load("images/captures/black-queen.png")]);
+        state[PieceColor::WHITE][PieceType::QUEEN].extend([
+            default(),
+            asset_server.load(embedded_asset_path!("images/captures/black-queen.png")),
+        ]);
 
         state
     }
@@ -378,10 +382,12 @@ mod tests {
     #[derive(Resource, Default)]
     struct InsertCount(usize);
 
-    /// Build an app with the capture state and the panels of both players.
+    /// Build an app with the embedded assets, the capture state, and the panels of both players.
     fn build_app() -> App {
         let mut app = App::new();
         app.add_plugins(GameTestPlugin);
+        // The panels load their images from the embedded assets.
+        app.add_plugins(crate::assets::GameAssetsPlugin);
         app.add_plugins(UiPanelsPlugin);
         app.init_resource::<CaptureState>();
         app.add_systems(Startup, (black_panel.spawn(), white_panel.spawn()));
@@ -406,6 +412,58 @@ mod tests {
         entity
     }
 
+    mod images {
+        use std::{thread, time::Duration};
+
+        use bevy::image::{CompressedImageFormats, ImageLoader};
+
+        use super::*;
+
+        #[test]
+        fn every_image_loads_from_embedded_assets() {
+            let mut app = build_app();
+            // In the game the render plugin adds the image loader. An image waits to be loaded
+            // until there is one.
+            app.register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE));
+            let world = app.world_mut();
+
+            // The profile images of both panels.
+            let mut q_images = world.query::<(&Name, &ImageNode)>();
+            let mut images: Vec<_> = q_images
+                .iter(world)
+                .filter(|(name, _)| name.as_str() == "ProfileImage")
+                .map(|(_, image_node)| image_node.image.clone())
+                .collect();
+            assert_eq!(2, images.len());
+
+            // The capture images, without the default handles that stand in for a count of zero.
+            for color_images in world.resource::<CaptureImages>().iter() {
+                for piece_images in color_images.iter() {
+                    images.extend(piece_images.iter().skip(1).cloned());
+                }
+            }
+            assert_eq!(32, images.len());
+
+            for image in &images {
+                let path = image.path().unwrap();
+                assert_eq!(Some("embedded"), path.source().as_str(), "image: {path}");
+            }
+
+            // The asset server loads an image in the background.
+            let asset_server = world.resource::<AssetServer>().clone();
+            for _ in 0..1000 {
+                if images.iter().all(|image| asset_server.is_loaded(image.id())) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+                app.update();
+            }
+            for image in &images {
+                assert!(asset_server.is_loaded(image.id()), "image: {}", image.path().unwrap());
+            }
+        }
+    }
+
     mod capture_count {
         use super::*;
 
@@ -417,7 +475,8 @@ mod tests {
 
             display.insert(CaptureCount(3));
 
-            let expected_image = AssetPath::from("images/captures/black-pawns-3.png");
+            let expected_image =
+                AssetPath::from(embedded_asset_path!("images/captures/black-pawns-3.png"));
             assert_eq!(Display::Flex, display.get::<Node>().unwrap().display);
             assert_eq!(Some(&expected_image), display.get::<ImageNode>().unwrap().image.path());
         }
@@ -458,7 +517,8 @@ mod tests {
 
             display.insert(CaptureCount(3));
 
-            let expected_image = AssetPath::from("images/captures/white-queen.png");
+            let expected_image =
+                AssetPath::from(embedded_asset_path!("images/captures/white-queen.png"));
             assert_eq!(Display::Flex, display.get::<Node>().unwrap().display);
             assert_eq!(Some(&expected_image), display.get::<ImageNode>().unwrap().image.path());
         }

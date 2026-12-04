@@ -18,7 +18,7 @@ pub const COLOR_BG: Color = Color::srgb(
     0x2b as f32 / u8::MAX as f32,
 );
 
-pub const FONT_PATH: &str = "embedded://gambit/assets/fonts/Montserrat.ttf";
+pub const FONT_PATH: &str = crate::assets::embedded_asset_path!("fonts/Montserrat.ttf");
 
 pub const DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 

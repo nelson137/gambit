@@ -7,13 +7,16 @@ use std::{
 use bevy::{picking::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
 use chess::{Piece, Rank};
 
-use crate::game::{LoadGame, consts::z};
+use crate::{
+    assets::embedded_asset_path,
+    game::{LoadGame, consts::z},
+};
 
 use super::{ChessBoardExts, TilesMap, square::Square};
 
 macro_rules! asset_path {
     ($color:literal, $type:literal) => {
-        concat!("images/pieces/", $color, "-", $type, ".png")
+        embedded_asset_path!(concat!("images/pieces/", $color, "-", $type, ".png"))
     };
 }
 

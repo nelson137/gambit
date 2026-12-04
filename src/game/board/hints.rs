@@ -2,7 +2,7 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use bevy::prelude::*;
 
-use crate::game::consts::z;
+use crate::{assets::embedded_asset_path, game::consts::z};
 
 use super::Square;
 
@@ -138,7 +138,7 @@ pub(super) fn hints(square: Square) -> impl SceneList {
         on(super::ShowingIndicator::on_add)
         on(super::ShowingIndicator::on_remove)
         Children [
-            ImageNode { image: "images/hints/move.png" }
+            ImageNode { image: embedded_asset_path!("images/hints/move.png") }
             Node { width: percent(100.0 / 3.0), height: percent(100.0 / 3.0) }
         ]
         --
@@ -147,7 +147,7 @@ pub(super) fn hints(square: Square) -> impl SceneList {
         square
         Visibility::Hidden
         ZIndex(z::MOVE_HINT)
-        ImageNode { image: "images/hints/capture.png" }
+        ImageNode { image: embedded_asset_path!("images/hints/capture.png") }
         Node {
             position_type: PositionType::Absolute,
             top: px(0.0),

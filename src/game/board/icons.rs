@@ -1,7 +1,10 @@
 use bevy::prelude::*;
 use chess::{File, Rank};
 
-use crate::game::{LoadGame, consts::z};
+use crate::{
+    assets::embedded_asset_path,
+    game::{LoadGame, consts::z},
+};
 
 use super::{BoardState, PieceColor, Square, Tile, TilesMap};
 
@@ -55,7 +58,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
         .spawn_scene(bsn! {
             #WinnerIcon
             EndGameIcon::Winner
-            ImageNode { image: "images/checkmate/winner.png" }
+            ImageNode { image: embedded_asset_path!("images/checkmate/winner.png") }
         })
         .id();
 
@@ -63,7 +66,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
         .spawn_scene(bsn! {
             #BlackLoserIcon
             EndGameIcon::LoserBlack
-            ImageNode { image: "images/checkmate/loser-black.png" }
+            ImageNode { image: embedded_asset_path!("images/checkmate/loser-black.png") }
         })
         .id();
 
@@ -71,7 +74,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
         .spawn_scene(bsn! {
             #WhiteLoserIcon
             EndGameIcon::LoserWhite
-            ImageNode { image: "images/checkmate/loser-white.png" }
+            ImageNode { image: embedded_asset_path!("images/checkmate/loser-white.png") }
         })
         .id();
 
@@ -79,7 +82,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
         .spawn_scene(bsn! {
             #BlackDrawIcon
             EndGameIcon::DrawBlack
-            ImageNode { image: "images/draw/draw-black.png" }
+            ImageNode { image: embedded_asset_path!("images/draw/draw-black.png") }
         })
         .id();
 
@@ -87,7 +90,7 @@ pub(super) fn end_game_icons(mut commands: Commands) {
         .spawn_scene(bsn! {
             #WhiteDrawIcon
             EndGameIcon::DrawWhite
-            ImageNode { image: "images/draw/draw-white.png" }
+            ImageNode { image: embedded_asset_path!("images/draw/draw-white.png") }
         })
         .id();
 
