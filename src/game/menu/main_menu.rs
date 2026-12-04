@@ -1,6 +1,6 @@
 use bevy::{feathers, prelude::*, text, ui_widgets};
 
-use crate::utils::{GameFontWeight, GameInheritableFont, text_font};
+use crate::utils::{inheritable_font, text_font};
 
 use super::MenuState;
 
@@ -50,7 +50,7 @@ fn ui() -> impl Scene {
             }
             Children [
                 Text("Gambit")
-                @text_font(FontSize::Vh(16.), GameFontWeight::Bold)
+                @text_font(FontSize::Vh(16.), FontWeight::EXTRA_BOLD)
                 text::LineHeight::RelativeToFont(1.)
                 --
                 Node {
@@ -78,7 +78,7 @@ fn menu_btn(text: String, target_menu_state: MenuState) -> impl Scene {
     bsn! {
         @super::primary_button(text)
         Node { width: percent(78), height: vh(10) }
-        @GameInheritableFont { @font_size: FontSize::Vh(7.) }
+        @inheritable_font(FontSize::Vh(7.), FontWeight::BOLD)
         on(move |_: On<ui_widgets::Activate>, mut next_state: ResMut<NextState<MenuState>>| {
             next_state.set(target_menu_state);
         })

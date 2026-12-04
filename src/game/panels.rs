@@ -2,7 +2,7 @@ use std::ops;
 
 use bevy::{camera::visibility::VisibilitySystems, prelude::*, ui::UiSystems};
 
-use crate::utils::normal_text_font;
+use crate::utils::text_font;
 
 use super::{
     board::{CaptureState, CaptureSystems, PieceColor, PieceType},
@@ -64,7 +64,7 @@ fn panel(
             Children [
                 #ProfileLabel
                 Text(profile_label)
-                @normal_text_font(12.)
+                @text_font(12., FontWeight::BOLD)
                 TextColor(Color::WHITE)
                 --
                 #CapturesDisplayContainer
@@ -87,7 +87,7 @@ fn panel(
                     MaterialAdvantageLabel(color)
                     MaterialAdvantage
                     on(MaterialAdvantage::on_insert)
-                    @normal_text_font(12.)
+                    @text_font(12., FontWeight::BOLD)
                     Text
                     TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5))
                     Visibility::Hidden

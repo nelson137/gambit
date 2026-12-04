@@ -8,7 +8,7 @@ use bevy::{
 
 use crate::{
     game::{board::MovePiece, consts::z},
-    utils::normal_text_font,
+    utils::text_font,
 };
 
 use super::{PieceColor, PieceMeta, PieceType, Square, Tile, TilesMap};
@@ -106,7 +106,7 @@ fn promoter_cancel_button(color: PieceColor) -> impl Scene {
             }
             Children [
                 Text("x")
-                @normal_text_font(24.)
+                @text_font(24., FontWeight::BOLD)
                 TextColor(CANCEL_BUTTON_FG_COLOR)
             ]
         ]

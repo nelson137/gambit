@@ -1,9 +1,6 @@
 use bevy::{ecs::system::SystemParam, feathers, prelude::*, text, ui, ui_widgets};
 
-use crate::{
-    game::LoadGame,
-    utils::{GameFontWeight, text_font},
-};
+use crate::{game::LoadGame, utils::text_font};
 
 use super::MenuState;
 
@@ -550,7 +547,7 @@ fn ui() -> impl Scene {
             }
             Children [
                 Text("Load Game")
-                @text_font(FontSize::Vh(4.), GameFontWeight::Bold)
+                @text_font(FontSize::Vh(4.), FontWeight::EXTRA_BOLD)
                 text::LineHeight::RelativeToFont(1.)
                 --
                 @feathers::controls::FeathersMenuDivider

@@ -1,73 +1,29 @@
 use std::borrow::Borrow;
 
-use bevy::{ecs, feathers, prelude::*};
+use bevy::{ecs, feathers, prelude::*, text};
 
 use crate::game::consts;
 
-pub fn text_font(font_size: impl Into<FontSize>, game_font_weight: GameFontWeight) -> impl Scene {
+/// Return the text font of the game with the given size and weight.
+pub fn text_font(font_size: impl Into<FontSize>, weight: FontWeight) -> impl Scene {
     let font_size = font_size.into();
-    template(move |ctx| {
-        let asset_server = ctx.resource::<AssetServer>();
-        let font = FontSource::Handle(asset_server.load(consts::FONT_PATH));
-        Ok(TextFont { font, font_size, weight: game_font_weight.font_weight(), ..default() })
-    })
-}
-
-pub fn normal_text_font(font_size: f32) -> impl Scene {
-    template(move |ctx| {
-        let asset_server = ctx.resource::<AssetServer>();
-        let font = FontSource::Handle(asset_server.load(consts::FONT_PATH));
-        Ok(TextFont {
-            font,
-            font_size: FontSize::Px(font_size),
-            weight: FontWeight::BOLD,
-            ..default()
-        })
-    })
-}
-
-#[derive(SceneComponent, Clone, Default)]
-#[scene(GameInheritableFontProps)]
-pub struct GameInheritableFont;
-
-impl GameInheritableFont {
-    fn scene(props: GameInheritableFontProps) -> impl Scene {
-        bsn! {
-            feathers::font_styles::InheritableFont {
-                font: consts::FONT_PATH,
-                font_size: { props.font_size },
-                weight: { props.weight.font_weight() },
-            }
+    bsn! {
+        TextFont {
+            font: text::FontSourceTemplate::Handle(consts::FONT_PATH),
+            font_size,
+            weight,
         }
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct GameInheritableFontProps {
-    pub font_size: FontSize,
-    pub weight: GameFontWeight,
-}
-
-impl Default for GameInheritableFontProps {
-    fn default() -> Self {
-        Self { font_size: FontSize::Px(12.), weight: Default::default() }
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-pub enum GameFontWeight {
-    // Thin,
-    #[default]
-    Normal,
-    Bold,
-}
-
-impl GameFontWeight {
-    pub fn font_weight(self) -> FontWeight {
-        match self {
-            // Self::Thin => FontWeight::NORMAL,
-            Self::Normal => FontWeight::BOLD,
-            Self::Bold => FontWeight::EXTRA_BOLD,
+/// Return the inheritable font of the game with the given size and weight.
+pub fn inheritable_font(font_size: impl Into<FontSize>, weight: FontWeight) -> impl Scene {
+    let font_size = font_size.into();
+    bsn! {
+        feathers::font_styles::InheritableFont {
+            font: consts::FONT_PATH,
+            font_size,
+            weight,
         }
     }
 }
