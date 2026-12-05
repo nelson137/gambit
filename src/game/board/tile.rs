@@ -125,7 +125,9 @@ pub(super) fn tiles() -> impl SceneList {
                 --
                 @super::highlight_tile(square)
                 --
-                { super::hints(square) }
+                @super::move_hint(square)
+                --
+                @super::capture_hint(square)
             ]
         });
     }

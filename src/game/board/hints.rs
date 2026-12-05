@@ -118,8 +118,8 @@ impl TileHints {
     }
 }
 
-pub(super) fn hints(square: Square) -> impl SceneList {
-    bsn_list! {
+pub(super) fn move_hint(square: Square) -> impl Scene {
+    bsn! {
         Name::new(format!("Move Hint ({square})"))
         Hint::Move
         square
@@ -141,7 +141,11 @@ pub(super) fn hints(square: Square) -> impl SceneList {
             ImageNode { image: embedded_asset_path!("images/hints/move.png") }
             Node { width: percent(100.0 / 3.0), height: percent(100.0 / 3.0) }
         ]
-        --
+    }
+}
+
+pub(super) fn capture_hint(square: Square) -> impl Scene {
+    bsn! {
         Name::new(format!("Capture Hint ({square})"))
         Hint::Capture
         square

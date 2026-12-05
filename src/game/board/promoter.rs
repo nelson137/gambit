@@ -42,38 +42,43 @@ const CANCEL_BUTTON_FG_COLOR: Color =
     Color::srgb(0x8b as f32 / 255.0, 0x89 as f32 / 255.0, 0x87 as f32 / 255.0);
 
 pub fn promoters() -> impl SceneList {
-    [
-        (PieceColor::WHITE, (px(0.0), auto()), FlexDirection::Column),
-        (PieceColor::BLACK, (auto(), px(0.0)), FlexDirection::ColumnReverse),
-    ]
-    .into_iter()
-    .map(|(color, (top, bottom), flex_direction)| {
-        Box::new(bsn! {
-            Name::new(format!("Promoter ({color})"))
-            PromotionUi(color)
-            Visibility::Hidden
-            GlobalZIndex(z::G_PROMOTER)
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0.0),
-                top,
-                bottom,
-                flex_direction,
-            }
-            Children [
-                @promoter_piece_button(color, PieceType::QUEEN)
-                --
-                @promoter_piece_button(color, PieceType::KNIGHT)
-                --
-                @promoter_piece_button(color, PieceType::ROOK)
-                --
-                @promoter_piece_button(color, PieceType::BISHOP)
-                --
-                @promoter_cancel_button(color)
-            ]
-        })
-    })
-    .collect::<Vec<_>>()
+    bsn_list! {
+        @promoter(PieceColor::WHITE)
+        --
+        @promoter(PieceColor::BLACK)
+    }
+}
+
+fn promoter(color: PieceColor) -> impl Scene {
+    let (top, bottom, flex_direction) = if color == PieceColor::WHITE {
+        (px(0.0), auto(), FlexDirection::Column)
+    } else {
+        (auto(), px(0.0), FlexDirection::ColumnReverse)
+    };
+    bsn! {
+        Name::new(format!("Promoter ({color})"))
+        PromotionUi(color)
+        Visibility::Hidden
+        GlobalZIndex(z::G_PROMOTER)
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.0),
+            top,
+            bottom,
+            flex_direction,
+        }
+        Children [
+            @promoter_piece_button(color, PieceType::QUEEN)
+            --
+            @promoter_piece_button(color, PieceType::KNIGHT)
+            --
+            @promoter_piece_button(color, PieceType::ROOK)
+            --
+            @promoter_piece_button(color, PieceType::BISHOP)
+            --
+            @promoter_cancel_button(color)
+        ]
+    }
 }
 
 fn promoter_piece_button(color: PieceColor, typ: PieceType) -> impl Scene {
