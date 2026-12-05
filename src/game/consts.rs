@@ -1,5 +1,7 @@
 use bevy::{log::Level, prelude::*};
 
+use crate::debug_inspector;
+
 pub const LOG_LEVEL: Level = Level::INFO;
 
 #[cfg(all(not(debug_assertions), not(feature = "trace-logs")))]
@@ -24,14 +26,9 @@ pub const DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk
 // Sizes
 //==================================================
 
-#[cfg(not(feature = "debug"))]
-pub const INIT_WIN_WIDTH: u32 = 698;
-#[cfg(not(feature = "debug"))]
-pub const INIT_WIN_HEIGHT: u32 = 750;
-
-#[cfg(feature = "debug")]
-pub const INIT_WIN_WIDTH: u32 = 698 * 2;
-#[cfg(feature = "debug")]
+/// The initial width of the window: the width of the game, plus the default width of the two panels
+/// of the debug inspector.
+pub const INIT_WIN_WIDTH: u32 = 698 + 2 * debug_inspector::DEFAULT_PANEL_WIDTH as u32;
 pub const INIT_WIN_HEIGHT: u32 = 750;
 
 pub const UI_GAP: f32 = 8.0;

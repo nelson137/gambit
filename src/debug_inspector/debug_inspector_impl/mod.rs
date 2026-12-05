@@ -11,6 +11,9 @@ mod panes;
 mod split_panel;
 mod state;
 
+/// The default width of each panel of the debug inspector.
+pub const DEFAULT_PANEL_WIDTH: f32 = 318.0;
+
 impl Plugin for DebugInspectorPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(EguiPlugin::default());
