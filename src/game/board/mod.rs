@@ -26,7 +26,8 @@ impl Plugin for BoardPlugin {
         // Resources
         app.init_resource::<TilesMap>();
         app.init_resource::<HighlightTilesMap>();
-        app.init_resource::<TileHintsMap>();
+        app.init_resource::<TileMoveHintsMap>();
+        app.init_resource::<TileCaptureHintsMap>();
         app.init_resource::<PiecesMap>();
         app.init_resource::<GameStatus>();
         app.init_resource::<BoardState>();

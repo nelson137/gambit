@@ -8,7 +8,7 @@ use chess::{BitBoard, Board, BoardStatus, CastleRights, ChessMove, EMPTY, MoveGe
 
 use crate::{cli::CliArgs, game::LoadGame};
 
-use super::{HintDescriptor, PieceColor, PieceMeta, PieceType, PiecesMap, Square};
+use super::{PieceColor, PieceMeta, PieceType, PiecesMap, Square};
 
 #[derive(Resource)]
 pub struct BoardState {
@@ -160,10 +160,17 @@ impl BoardState {
     // Move
     //------------------------------
 
+    /// Return the squares that the piece on the given square can legally move to, as a pair of the
+    /// moves and the captures, in that order.
+    ///
+    /// A square is a capture when it holds a piece of the opponent, and a move otherwise, so the
+    /// square of an en passant capture is a move. Both lists are empty when the given square does
+    /// not hold a piece of the side to move.
     #[must_use]
-    pub fn calculate_valid_moves(&self, source: Square) -> Vec<HintDescriptor> {
+    pub fn calculate_valid_moves(&self, source: Square) -> (Vec<Square>, Vec<Square>) {
         let mut move_gen = MoveGen::new_legal(&self.board);
         let mut moves = Vec::with_capacity(move_gen.len());
+        let mut captures = Vec::with_capacity(move_gen.len());
 
         let side_to_move_mask = *self.board.color_combined(!self.board.side_to_move());
         move_gen.set_iterator_mask(side_to_move_mask);
@@ -171,7 +178,7 @@ impl BoardState {
             if r#move.get_source() != source {
                 continue;
             }
-            moves.push(HintDescriptor::capture(r#move.get_dest().into()));
+            captures.push(r#move.get_dest().into());
         }
 
         move_gen.set_iterator_mask(!EMPTY);
@@ -179,10 +186,10 @@ impl BoardState {
             if r#move.get_source() != source {
                 continue;
             }
-            moves.push(HintDescriptor::r#move(r#move.get_dest().into()));
+            moves.push(r#move.get_dest().into());
         }
 
-        moves
+        (moves, captures)
     }
 
     pub fn make_board_move(

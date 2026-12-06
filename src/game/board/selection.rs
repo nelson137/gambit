@@ -9,7 +9,7 @@ use crate::{
 
 use super::{
     BoardState, HighlightTile, HighlightTilesMap, Hint, MovePiece, PiecesMap, Square,
-    StartPromotion, TileHintsMap,
+    StartPromotion, TileCaptureHintsMap, TileMoveHintsMap,
 };
 
 pub struct SelectionPlugin;
@@ -104,7 +104,8 @@ fn handle_mouse_selection_events(
     mut commands: Commands,
     mut selection_state: ResMut<SelectionState>,
     highlights_map: Res<HighlightTilesMap>,
-    hints_map: Res<TileHintsMap>,
+    move_hints_map: Res<TileMoveHintsMap>,
+    capture_hints_map: Res<TileCaptureHintsMap>,
     pieces_map: Res<PiecesMap>,
     board_state: Res<BoardState>,
     mut message_reader: MessageReader<MouseSelectionEvent>,
@@ -185,8 +186,9 @@ fn handle_mouse_selection_events(
                 commands.entity(piece).insert(Dragging { original_square: to_sq });
                 // Update selection & hints
                 let hl_tile = highlights_map.at(to_sq);
-                let hint_descriptors = board_state.calculate_valid_moves(to_sq);
-                let hints = hints_map.many_from_descriptors(&hint_descriptors);
+                let (move_squares, capture_squares) = board_state.calculate_valid_moves(to_sq);
+                let mut hints = move_hints_map.many(&move_squares);
+                hints.extend(&capture_hints_map.many(&capture_squares));
                 commands.trigger(Select { highlight: hl_tile, hints });
                 // Set state to SelectingDragging
                 *selection_state = SelectionState::SelectingDragging(to_sq);
@@ -217,8 +219,9 @@ fn handle_mouse_selection_events(
                 commands.entity(piece).insert(Dragging { original_square: square });
                 // Update selection & hints
                 let hl_tile = highlights_map.at(square);
-                let hint_descriptors = board_state.calculate_valid_moves(square);
-                let hints = hints_map.many_from_descriptors(&hint_descriptors);
+                let (move_squares, capture_squares) = board_state.calculate_valid_moves(square);
+                let mut hints = move_hints_map.many(&move_squares);
+                hints.extend(&capture_hints_map.many(&capture_squares));
                 commands.trigger(Select { highlight: hl_tile, hints });
                 // Set state to SelectingDragging
                 *selection_state = SelectionState::SelectingDragging(square);
@@ -427,7 +430,7 @@ mod tests {
         use bevy::platform::collections::HashSet;
 
         use crate::game::{
-            board::{PieceMeta, TilesMap},
+            board::{CaptureHint, MoveHint, PieceMeta, TilesMap},
             menu::test::TestMenuStateInGamePlugin,
             ui::GameUiPlugin,
         };
@@ -450,7 +453,8 @@ mod tests {
         pub trait TestAppExts {
             fn tiles_map(&self) -> &TilesMap;
             fn highlights_map(&self) -> &HighlightTilesMap;
-            fn hints_map(&self) -> &TileHintsMap;
+            fn move_hints_map(&self) -> &TileMoveHintsMap;
+            fn capture_hints_map(&self) -> &TileCaptureHintsMap;
             fn pieces_map(&self) -> &PiecesMap;
 
             fn set_state(&mut self, state: SelectionState);
@@ -464,6 +468,7 @@ mod tests {
             fn assert_piece_has_dragging(&mut self, piece: Square);
             fn assert_selected(&mut self, expected: Option<Square>);
             fn assert_move_hints(&mut self, expected: impl IntoIterator<Item = Square>);
+            fn assert_capture_hints(&mut self, expected: impl IntoIterator<Item = Square>);
             fn assert_piece_on_tile(&mut self, sq: Square, color: PieceColor, typ: PieceType);
         }
 
@@ -476,8 +481,12 @@ mod tests {
                 self.world().resource::<HighlightTilesMap>()
             }
 
-            fn hints_map(&self) -> &TileHintsMap {
-                self.world().resource::<TileHintsMap>()
+            fn move_hints_map(&self) -> &TileMoveHintsMap {
+                self.world().resource::<TileMoveHintsMap>()
+            }
+
+            fn capture_hints_map(&self) -> &TileCaptureHintsMap {
+                self.world().resource::<TileCaptureHintsMap>()
             }
 
             fn pieces_map(&self) -> &PiecesMap {
@@ -496,7 +505,7 @@ mod tests {
             fn set_hints(&mut self, squares: impl IntoIterator<Item = Square>) {
                 for sq in squares.into_iter() {
                     // Test assertions don't differentiate between move hints and capture hints
-                    let entity = self.hints_map().at(sq).move_entity;
+                    let entity = self.move_hints_map().at(sq);
                     self.world_mut().entity_mut(entity).insert(EnabledHint);
                 }
             }
@@ -549,18 +558,32 @@ mod tests {
 
             #[track_caller]
             fn assert_move_hints(&mut self, expected: impl IntoIterator<Item = Square>) {
-                let hints_map = self.hints_map();
+                let move_hints_map = self.move_hints_map();
 
-                let expected = expected
-                    .into_iter()
-                    .map(|sq| hints_map.at(sq).move_entity)
-                    .collect::<HashSet<_>>();
+                let expected =
+                    expected.into_iter().map(|sq| move_hints_map.at(sq)).collect::<HashSet<_>>();
 
-                let mut q =
-                    self.world_mut().query_filtered::<Entity, (With<Hint>, With<EnabledHint>)>();
+                let mut q = self
+                    .world_mut()
+                    .query_filtered::<Entity, (With<MoveHint>, With<EnabledHint>)>();
                 let actual = q.iter(self.world()).collect::<HashSet<_>>();
 
-                assert_eq!(actual, expected, "enabled hint entities");
+                assert_eq!(actual, expected, "enabled move hint entities");
+            }
+
+            #[track_caller]
+            fn assert_capture_hints(&mut self, expected: impl IntoIterator<Item = Square>) {
+                let capture_hints_map = self.capture_hints_map();
+
+                let expected =
+                    expected.into_iter().map(|sq| capture_hints_map.at(sq)).collect::<HashSet<_>>();
+
+                let mut q = self
+                    .world_mut()
+                    .query_filtered::<Entity, (With<CaptureHint>, With<EnabledHint>)>();
+                let actual = q.iter(self.world()).collect::<HashSet<_>>();
+
+                assert_eq!(actual, expected, "enabled capture hint entities");
             }
 
             #[track_caller]
@@ -596,14 +619,19 @@ mod tests {
     #[test]
     fn unselected_starts_dragging_on_mouse_down_on_piece() {
         let mut app = build_app();
-
-        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D2));
+        // The white pawn on `d4` can move to `d5` and capture on `e5`
+        let board = "4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1".parse().unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
         app.update();
 
-        app.assert_state(SelectionState::SelectingDragging(Square::D2));
-        app.assert_piece_has_dragging(Square::D2);
-        app.assert_selected(Some(Square::D2));
-        app.assert_move_hints([Square::D3, Square::D4]);
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
+        app.update();
+
+        app.assert_state(SelectionState::SelectingDragging(Square::D4));
+        app.assert_piece_has_dragging(Square::D4);
+        app.assert_selected(Some(Square::D4));
+        app.assert_move_hints([Square::D5]);
+        app.assert_capture_hints([Square::E5]);
     }
 
     #[test]
@@ -616,6 +644,7 @@ mod tests {
         app.assert_state(SelectionState::Unselected);
         app.assert_selected(None);
         app.assert_move_hints([]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -628,6 +657,7 @@ mod tests {
         app.assert_state(SelectionState::Unselected);
         app.assert_selected(None);
         app.assert_move_hints([]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -660,6 +690,7 @@ mod tests {
         app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -677,6 +708,7 @@ mod tests {
         app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -693,6 +725,7 @@ mod tests {
         app.assert_piece_has_dragging(Square::D2);
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -712,33 +745,56 @@ mod tests {
     #[test]
     fn selected_starts_dragging_on_mouse_down_on_different_piece() {
         let mut app = build_app();
-        app.set_state(SelectionState::Selected(Square::D2));
-        app.set_selected(Square::D2);
-        app.set_hints([Square::D3, Square::D4]);
+        // The white pawn on `d4` can move to `d5` and capture on `e5`, and the white pawn on `g4`
+        // can move to `g5` and capture on `h5`
+        let board = "4k3/8/8/4p2p/3P2P1/8/8/4K3 w - - 0 1".parse().unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.update();
+        // Select `d4`
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D4)));
+        app.update();
+        app.assert_state(SelectionState::Selected(Square::D4));
+        app.assert_selected(Some(Square::D4));
+        app.assert_move_hints([Square::D5]);
+        app.assert_capture_hints([Square::E5]);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::H2));
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::G4));
         app.update();
 
-        app.assert_state(SelectionState::SelectingDragging(Square::H2));
-        app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
-        app.assert_piece_has_dragging(Square::H2);
-        app.assert_selected(Some(Square::H2));
-        app.assert_move_hints([Square::H3, Square::H4]);
+        app.assert_state(SelectionState::SelectingDragging(Square::G4));
+        app.assert_piece_on_tile(Square::D4, PieceColor::WHITE, PieceType::PAWN);
+        app.assert_piece_has_dragging(Square::G4);
+        app.assert_selected(Some(Square::G4));
+        app.assert_move_hints([Square::G5]);
+        app.assert_capture_hints([Square::H5]);
     }
 
     #[test]
     fn selected_unselects_on_mouse_down_when_not_on_a_piece() {
         let mut app = build_app();
-        app.set_state(SelectionState::Selected(Square::D2));
-        app.set_selected(Square::D2);
-        app.set_hints([Square::D3, Square::D4]);
+        // The white pawn on `d4` can move to `d5` and capture on `e5`
+        let board = "4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1".parse().unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.update();
+        // Select `d4`
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D4)));
+        app.update();
+        app.assert_state(SelectionState::Selected(Square::D4));
+        app.assert_selected(Some(Square::D4));
+        app.assert_move_hints([Square::D5]);
+        app.assert_capture_hints([Square::E5]);
 
-        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::E4));
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A1));
         app.update();
 
         app.assert_state(SelectionState::Unselected);
         app.assert_selected(None);
         app.assert_move_hints([]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -754,6 +810,7 @@ mod tests {
         app.assert_state(SelectionState::Selected(Square::D2));
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -771,6 +828,7 @@ mod tests {
         app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
         app.assert_selected(None);
         app.assert_move_hints([]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -803,6 +861,7 @@ mod tests {
         app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]
@@ -820,6 +879,7 @@ mod tests {
         app.assert_piece_on_tile(Square::D2, PieceColor::WHITE, PieceType::PAWN);
         app.assert_selected(Some(Square::D2));
         app.assert_move_hints([Square::D3, Square::D4]);
+        app.assert_capture_hints([]);
     }
 
     #[test]

@@ -6,87 +6,21 @@ use crate::{assets::embedded_asset_path, game::consts::z};
 
 use super::Square;
 
-#[derive(Component, Clone, Copy, Default, Debug)]
-#[component(immutable)]
-pub enum Hint {
-    Move,
-    #[default]
-    Capture,
-}
+#[derive(Component, Clone, Copy, Default)]
+pub struct Hint;
 
-#[derive(Clone, Copy)]
-pub struct HintDescriptor {
-    hint: Hint,
-    square: Square,
-}
+#[derive(Component, Clone, Copy, Default)]
+pub struct MoveHint;
 
-impl HintDescriptor {
-    fn new(hint: Hint, square: Square) -> Self {
-        Self { hint, square }
-    }
-
-    pub fn r#move(square: Square) -> Self {
-        Self::new(Hint::Move, square)
-    }
-
-    pub fn capture(square: Square) -> Self {
-        Self::new(Hint::Capture, square)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct TileHints {
-    pub move_entity: Entity,
-    pub capture_entity: Entity,
-}
-
-impl Default for TileHints {
-    fn default() -> Self {
-        Self { move_entity: Entity::PLACEHOLDER, capture_entity: Entity::PLACEHOLDER }
-    }
-}
-
-impl TileHints {
-    fn with_hint(hint: Hint, entity: Entity) -> Self {
-        match hint {
-            Hint::Move => Self { move_entity: entity, capture_entity: Entity::PLACEHOLDER },
-            Hint::Capture => Self { move_entity: Entity::PLACEHOLDER, capture_entity: entity },
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.move_entity == Entity::PLACEHOLDER && self.capture_entity == Entity::PLACEHOLDER
-    }
-
-    fn entity(&self, hint: Hint) -> Entity {
-        match hint {
-            Hint::Move => self.move_entity,
-            Hint::Capture => self.capture_entity,
-        }
-    }
-
-    fn set_entity(&mut self, hint: Hint, entity: Entity) {
-        match hint {
-            Hint::Move => self.move_entity = entity,
-            Hint::Capture => self.capture_entity = entity,
-        }
-    }
-
-    fn remove_entity(&mut self, entity: Entity) {
-        if self.move_entity == entity {
-            self.move_entity = Entity::PLACEHOLDER;
-        }
-        if self.capture_entity == entity {
-            self.capture_entity = Entity::PLACEHOLDER;
-        }
-    }
-}
+#[derive(Component, Clone, Copy, Default)]
+pub struct CaptureHint;
 
 pub(super) fn move_hint(square: Square) -> impl Scene {
     bsn! {
         Name::new(format!("Move Hint ({square})"))
-        Hint::Move
-        crate::utils::AutoRegister<TileHintsMap, _>::new((square, Hint::Move))
+        Hint
+        MoveHint
+        crate::utils::AutoRegister<TileMoveHintsMap, _>::new(square)
         square
         Visibility::Hidden
         ZIndex(z::MOVE_HINT)
@@ -112,8 +46,9 @@ pub(super) fn move_hint(square: Square) -> impl Scene {
 pub(super) fn capture_hint(square: Square) -> impl Scene {
     bsn! {
         Name::new(format!("Capture Hint ({square})"))
-        Hint::Capture
-        crate::utils::AutoRegister<TileHintsMap, _>::new((square, Hint::Capture))
+        Hint
+        CaptureHint
+        crate::utils::AutoRegister<TileCaptureHintsMap, _>::new(square)
         square
         Visibility::Hidden
         ZIndex(z::MOVE_HINT)
@@ -132,44 +67,65 @@ pub(super) fn capture_hint(square: Square) -> impl Scene {
 }
 
 #[derive(Resource)]
-pub struct TileHintsMap(HashMap<Square, TileHints>);
+pub struct TileMoveHintsMap(HashMap<Square, Entity>);
 
-impl Default for TileHintsMap {
+impl Default for TileMoveHintsMap {
     fn default() -> Self {
         Self(HashMap::with_capacity(64))
     }
 }
 
-impl TileHintsMap {
-    pub fn at(&self, square: Square) -> &TileHints {
-        self.0.get(&square).unwrap_or_else(|| panic!("no move hints at {square}"))
+impl TileMoveHintsMap {
+    pub fn at(&self, square: Square) -> Entity {
+        *self.0.get(&square).unwrap_or_else(|| panic!("no move hint at {square}"))
     }
 
-    pub fn many_from_descriptors(&self, descriptors: &[HintDescriptor]) -> Vec<Entity> {
-        descriptors.iter().map(|d| self.at(d.square).entity(d.hint)).collect()
+    pub fn many(&self, squares: &[Square]) -> Vec<Entity> {
+        squares.iter().map(|sq| self.at(*sq)).collect()
     }
 }
 
-impl crate::utils::EntityRegistry<(Square, Hint)> for TileHintsMap {
-    fn insert(&mut self, (key, hint): (Square, Hint), entity: Entity) {
+impl crate::utils::EntityRegistry<Square> for TileMoveHintsMap {
+    fn insert(&mut self, key: Square, entity: Entity) {
         match self.0.entry(key) {
-            Entry::Occupied(mut e) => {
-                let hints = e.get_mut();
-                if hints.entity(hint) != Entity::PLACEHOLDER {
-                    panic!("tile hint already registered for {key}: {hint:?}")
-                }
-                hints.set_entity(hint, entity);
-            }
-            Entry::Vacant(e) => {
-                e.insert(TileHints::with_hint(hint, entity));
-            }
+            Entry::Occupied(_) => panic!("move hint already registered for {key}"),
+            Entry::Vacant(e) => e.insert(entity),
         };
     }
 
     fn remove(&mut self, entity: Entity) {
-        self.0.retain(|_, hints| {
-            hints.remove_entity(entity);
-            !hints.is_empty()
-        });
+        self.0.retain(|_, e| *e != entity);
+    }
+}
+
+#[derive(Resource)]
+pub struct TileCaptureHintsMap(HashMap<Square, Entity>);
+
+impl Default for TileCaptureHintsMap {
+    fn default() -> Self {
+        Self(HashMap::with_capacity(64))
+    }
+}
+
+impl TileCaptureHintsMap {
+    pub fn at(&self, square: Square) -> Entity {
+        *self.0.get(&square).unwrap_or_else(|| panic!("no capture hint at {square}"))
+    }
+
+    pub fn many(&self, squares: &[Square]) -> Vec<Entity> {
+        squares.iter().map(|sq| self.at(*sq)).collect()
+    }
+}
+
+impl crate::utils::EntityRegistry<Square> for TileCaptureHintsMap {
+    fn insert(&mut self, key: Square, entity: Entity) {
+        match self.0.entry(key) {
+            Entry::Occupied(_) => panic!("capture hint already registered for {key}"),
+            Entry::Vacant(e) => e.insert(entity),
+        };
+    }
+
+    fn remove(&mut self, entity: Entity) {
+        self.0.retain(|_, e| *e != entity);
     }
 }
