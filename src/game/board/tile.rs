@@ -10,45 +10,6 @@ use super::Square;
 #[derive(Component, Clone, Default)]
 pub struct Tile;
 
-impl Tile {
-    /// Add the tile to the `TilesMap` at its square. Run when a `Tile` is added.
-    ///
-    /// Warn when the tile has no `Square`.
-    pub(super) fn on_add(
-        add: On<Add<Self>>,
-        q_squares: Query<&Square>,
-        mut tiles_map: ResMut<TilesMap>,
-    ) {
-        if let Ok(square) = q_squares.get(add.entity) {
-            tiles_map.set(*square, add.entity);
-        } else {
-            warn!(
-                entity = %add.entity,
-                "Tile added without a square, so it is not in the tiles map"
-            );
-        }
-    }
-
-    /// Remove the tile from the `TilesMap`. Run when a `Tile` is removed, or when its entity is
-    /// despawned.
-    ///
-    /// Warn when the tile has no `Square`.
-    pub(super) fn on_remove(
-        remove: On<Remove<Self>>,
-        q_squares: Query<&Square>,
-        mut tiles_map: ResMut<TilesMap>,
-    ) {
-        if let Ok(square) = q_squares.get(remove.entity) {
-            tiles_map.remove(*square);
-        } else {
-            warn!(
-                entity = %remove.entity,
-                "Tile removed without a square, so it may still be in the tiles map"
-            );
-        }
-    }
-}
-
 /// The "black" bord color.
 ///
 /// `#769656`
@@ -112,6 +73,7 @@ pub(super) fn tiles() -> impl SceneList {
         scenes.push(bsn! {
             Name::new(format!("Tile ({square})"))
             Tile
+            crate::utils::AutoRegister<TilesMap, _>::new(square)
             square
             RelativeCursorPosition
             Node {
@@ -145,60 +107,20 @@ impl Default for TilesMap {
 }
 
 impl TilesMap {
-    fn set(&mut self, square: Square, entity: Entity) {
-        match self.0.entry(square) {
-            Entry::Occupied(_) => panic!("tile already in the state at {square}"),
+    pub fn at(&self, square: Square) -> Entity {
+        *self.0.get(&square).unwrap_or_else(|| panic!("no tile at {square}"))
+    }
+}
+
+impl crate::utils::EntityRegistry<Square> for TilesMap {
+    fn insert(&mut self, key: Square, entity: Entity) {
+        match self.0.entry(key) {
+            Entry::Occupied(_) => panic!("tile already registered for {key}"),
             Entry::Vacant(e) => e.insert(entity),
         };
     }
 
-    fn remove(&mut self, square: Square) {
-        self.0.remove(&square);
-    }
-
-    pub fn at(&self, square: Square) -> Entity {
-        self.0.get(&square).copied().unwrap_or_else(|| panic!("no tile at {square}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Build a world with the `TilesMap` and the `Tile` observers.
-    fn build_world() -> World {
-        let mut world = World::new();
-        world.init_resource::<TilesMap>();
-        world.add_observer(Tile::on_add);
-        world.add_observer(Tile::on_remove);
-        world
-    }
-
-    #[test]
-    fn adds_tile_to_map() {
-        let mut world = build_world();
-
-        let entity = world.spawn((Tile, Square::E4)).id();
-
-        assert_eq!(entity, world.resource::<TilesMap>().at(Square::E4));
-    }
-
-    #[test]
-    fn removes_tile_from_map_on_despawn() {
-        let mut world = build_world();
-        let entity = world.spawn((Tile, Square::E4)).id();
-
-        world.despawn(entity);
-
-        assert_eq!(None, world.resource::<TilesMap>().0.get(&Square::E4));
-    }
-
-    #[test]
-    fn ignores_tile_without_square() {
-        let mut world = build_world();
-
-        world.spawn(Tile);
-
-        assert!(world.resource::<TilesMap>().0.is_empty());
+    fn remove(&mut self, entity: Entity) {
+        self.0.retain(|_, e| *e != entity);
     }
 }

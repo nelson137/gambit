@@ -192,44 +192,38 @@ pub(super) fn spawn_pieces_on_load_game(
     load_game: On<LoadGame>,
     mut commands: Commands,
     tiles_map: Res<TilesMap>,
-    mut pieces_map: ResMut<PiecesMap>,
-    q_pieces: Query<Entity, With<PieceMeta>>,
 ) {
     // Despawn all pieces
-    pieces_map.clear();
-    q_pieces.iter().for_each(|e| commands.entity(e).despawn());
+    commands.despawn_all::<With<PieceMeta>>();
 
     for square in chess::ALL_SQUARES.map(Square::new) {
         let Some(info) = load_game.board.get_piece_meta(square) else { continue };
         let tile = tiles_map.at(square);
 
-        let piece_entity = commands
-            .spawn_scene(bsn! {
-                ChildOf(tile)
-                Name::new(format!("Piece ({} {}) ({square})", info.color, info.typ))
-                info
-                square
-                ImageNode { image: { info.asset_path() } }
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(0.0),
-                    left: px(0.0),
-                    width: percent(100.0),
-                    height: percent(100.0),
-                }
-                EntityCursor::System(SystemCursorIcon::Grab)
-                on(crate::game::mouse::Dragging::on_add)
-                on(crate::game::mouse::Dragging::on_remove)
-                on(super::move_piece)
-                on(super::unselect_on_move_piece)
-                on(Animating::on_remove)
-                on(super::on_piece_captured)
-                on(super::PromotingPiece::on_add)
-                on(super::PromotingPiece::on_remove)
-            })
-            .id();
-
-        pieces_map.set(square, piece_entity);
+        commands.spawn_scene(bsn! {
+            ChildOf(tile)
+            Name::new(format!("Piece ({} {}) ({square})", info.color, info.typ))
+            info
+            crate::utils::AutoRegister<PiecesMap, _>::new(square)
+            square
+            ImageNode { image: { info.asset_path() } }
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(0.0),
+                left: px(0.0),
+                width: percent(100.0),
+                height: percent(100.0),
+            }
+            EntityCursor::System(SystemCursorIcon::Grab)
+            on(crate::game::mouse::Dragging::on_add)
+            on(crate::game::mouse::Dragging::on_remove)
+            on(super::move_piece)
+            on(super::unselect_on_move_piece)
+            on(Animating::on_remove)
+            on(super::on_piece_captured)
+            on(super::PromotingPiece::on_add)
+            on(super::PromotingPiece::on_remove)
+        });
     }
 }
 
@@ -243,19 +237,12 @@ impl Default for PiecesMap {
 }
 
 impl PiecesMap {
-    fn set(&mut self, square: Square, entity: Entity) {
-        match self.0.entry(square) {
-            Entry::Occupied(_) => panic!("piece already in the state at {square}"),
-            Entry::Vacant(e) => e.insert(entity),
-        };
-    }
-
     pub fn has(&self, square: Square) -> bool {
         self.0.contains_key(&square)
     }
 
     pub fn at(&self, square: Square) -> Entity {
-        self.0.get(&square).copied().unwrap_or_else(|| panic!("no piece at {square}"))
+        *self.0.get(&square).unwrap_or_else(|| panic!("no piece at {square}"))
     }
 
     pub fn remove(&mut self, square: Square) -> Option<Entity> {
@@ -275,9 +262,18 @@ impl PiecesMap {
     pub fn entry(&mut self, square: Square) -> Entry<'_, Square, Entity> {
         self.0.entry(square)
     }
+}
 
-    pub fn clear(&mut self) {
-        self.0.clear()
+impl crate::utils::EntityRegistry<Square> for PiecesMap {
+    fn insert(&mut self, key: Square, entity: Entity) {
+        match self.0.entry(key) {
+            Entry::Occupied(_) => panic!("piece already registered for {key}"),
+            Entry::Vacant(e) => e.insert(entity),
+        };
+    }
+
+    fn remove(&mut self, entity: Entity) {
+        self.0.retain(|_, e| *e != entity);
     }
 }
 

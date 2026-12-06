@@ -31,12 +31,6 @@ impl Plugin for BoardPlugin {
         app.init_resource::<GameStatus>();
         app.init_resource::<BoardState>();
         // Observers
-        app.add_observer(Tile::on_add);
-        app.add_observer(Tile::on_remove);
-        app.add_observer(HighlightTile::on_add);
-        app.add_observer(HighlightTile::on_remove);
-        app.add_observer(Hint::on_add);
-        app.add_observer(Hint::on_remove);
         app.add_observer(set_board_on_load_game);
         app.add_observer(spawn_pieces_on_load_game);
         app.add_observer(ShowEndGameIcon::handle);
