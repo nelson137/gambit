@@ -3,7 +3,9 @@ target/
 /.tarpaulin
 
 .vscode/*
+!/.vscode/settings.json
 !/.vscode/tasks.json
 !/.vscode/launch.json
+!/.vscode/extensions.json
 
 .DS_Store
