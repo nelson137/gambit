@@ -888,8 +888,7 @@ mod tests {
         // - Start with a default board
         // - `a3`
         // - `a6`
-        // - Start dragging `a3` to move it to `a4` but it isn't reparented to
-        //   the drag container
+        // - Start dragging `a3` to move it to `a4` but it isn't reparented to the drag container
 
         let mut app = build_app();
 

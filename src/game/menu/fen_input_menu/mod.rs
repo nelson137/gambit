@@ -491,7 +491,8 @@ fn set_editable_text_value(world: &mut World, entity: Entity, value: &str) {
             }
             let raw_len = editable.editor.raw_text().len();
             let mut driver = editable.editor.driver(&mut font_ctx.context, &mut layout_ctx.0);
-            // Clamps a selection left stale by any earlier direct `set_text` (e.g. `EditableText::new`).
+            // Clamps a selection left stale by any earlier direct `set_text` (e.g.
+            // `EditableText::new`).
             driver.refresh_layout();
             if let Some(len) = std::num::NonZeroUsize::new(raw_len) {
                 driver.delete_bytes_before_selection(len);
