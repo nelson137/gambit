@@ -1,6 +1,7 @@
 use std::ops::{Index, IndexMut};
 
 use bevy::prelude::*;
+use shakmaty::{Chess, Position as _};
 
 use crate::game::board::{PieceColor, PieceType};
 
@@ -29,7 +30,7 @@ impl Plugin for CapturePlugin {
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CaptureSystems;
 
-pub const CAPTURABLE_PIECES: [PieceType; chess::NUM_PIECES - 1] =
+pub const CAPTURABLE_PIECES: [PieceType; shakmaty::Role::ALL.len() - 1] =
     [PieceType::PAWN, PieceType::KNIGHT, PieceType::BISHOP, PieceType::ROOK, PieceType::QUEEN];
 
 /// The captures of both players.
@@ -47,16 +48,16 @@ pub struct CaptureState([ColorCaptureState; 2]);
 
 impl CaptureState {
     /// Return the capture state of the given board.
-    pub fn from_board(board: &chess::Board) -> Self {
+    pub fn from_board(board: &Chess) -> Self {
         let mut capture_state = Self::default();
 
-        for color in chess::ALL_COLORS {
-            let color_bb = *board.color_combined(color);
+        for color in shakmaty::Color::ALL {
+            let color_bb = board.board().by_color(color);
             let color = PieceColor(color);
 
             for typ in CAPTURABLE_PIECES {
-                let piece_bb = *board.pieces(typ.into());
-                let count = (color_bb & piece_bb).popcnt() as u8;
+                let piece_bb = board.board().by_role(typ.into());
+                let count = (color_bb & piece_bb).count() as u8;
                 // The opponent has captured the pieces that are missing from the starting set. No
                 // piece is missing when there are more pieces than the starting set.
                 capture_state[!color][typ].count = typ.num_pieces().saturating_sub(count);
@@ -126,13 +127,13 @@ impl Index<PieceType> for ColorCaptureState {
     type Output = PieceCaptureState;
 
     fn index(&self, index: PieceType) -> &Self::Output {
-        self.piece_captures.index(index.0 as usize)
+        self.piece_captures.index(index.to_index())
     }
 }
 
 impl IndexMut<PieceType> for ColorCaptureState {
     fn index_mut(&mut self, index: PieceType) -> &mut Self::Output {
-        self.piece_captures.index_mut(index.0 as usize)
+        self.piece_captures.index_mut(index.to_index())
     }
 }
 
@@ -161,6 +162,8 @@ pub fn on_piece_captured(captured: On<Captured>, mut q_data: Query<(&PieceMeta, 
 
 #[cfg(test)]
 mod tests {
+    use crate::game::board::parse_board;
+
     use super::*;
 
     mod from_board {
@@ -265,7 +268,7 @@ mod tests {
         #[test]
         fn counts_missing_pieces_and_compares_pieces_on_board() {
             for (case, expected_white, expected_black, expected_advantage, fen) in CASES {
-                let board = fen.parse().unwrap();
+                let board = parse_board(fen).unwrap();
 
                 let capture_state = CaptureState::from_board(&board);
 
@@ -300,7 +303,7 @@ mod tests {
             app.add_plugins(TestMenuStateInGamePlugin);
             app.add_plugins(GameUiPlugin);
             app.update();
-            app.world_mut().trigger(LoadGame::in_game(fen.parse().unwrap(), 0, 1));
+            app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap(), 0, 1));
             app.update();
             app
         }

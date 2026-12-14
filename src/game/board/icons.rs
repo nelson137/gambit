@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use chess::{File, Rank};
+use shakmaty::{File, Rank};
 
 use crate::{
     assets::embedded_asset_path,

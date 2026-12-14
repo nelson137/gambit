@@ -5,7 +5,7 @@ use std::{
 };
 
 use bevy::{picking::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
-use chess::{Piece, Rank};
+use shakmaty::{Rank, Role};
 
 use crate::{
     assets::embedded_asset_path,
@@ -51,21 +51,21 @@ impl PieceMeta {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PieceColor(pub chess::Color);
+pub struct PieceColor(pub shakmaty::Color);
 
 impl Default for PieceColor {
     fn default() -> Self {
-        Self(chess::Color::White)
+        Self(shakmaty::Color::White)
     }
 }
 
-impl From<chess::Color> for PieceColor {
-    fn from(color: chess::Color) -> Self {
+impl From<shakmaty::Color> for PieceColor {
+    fn from(color: shakmaty::Color) -> Self {
         Self(color)
     }
 }
 
-impl From<PieceColor> for chess::Color {
+impl From<PieceColor> for shakmaty::Color {
     fn from(color: PieceColor) -> Self {
         color.0
     }
@@ -79,13 +79,13 @@ impl Not for PieceColor {
     }
 }
 
-impl PartialEq<chess::Color> for PieceColor {
-    fn eq(&self, other: &chess::Color) -> bool {
+impl PartialEq<shakmaty::Color> for PieceColor {
+    fn eq(&self, other: &shakmaty::Color) -> bool {
         self.0.eq(other)
     }
 }
 
-impl PartialEq<PieceColor> for chess::Color {
+impl PartialEq<PieceColor> for shakmaty::Color {
     fn eq(&self, other: &PieceColor) -> bool {
         self.eq(&other.0)
     }
@@ -104,46 +104,46 @@ impl fmt::Display for PieceColor {
 }
 
 impl PieceColor {
-    pub const BLACK: Self = Self(chess::Color::Black);
-    pub const WHITE: Self = Self(chess::Color::White);
+    pub const BLACK: Self = Self(shakmaty::Color::Black);
+    pub const WHITE: Self = Self(shakmaty::Color::White);
 
     pub fn to_my_backrank(self) -> Rank {
-        self.0.to_my_backrank()
+        self.0.backrank()
     }
 
     pub fn to_their_backrank(self) -> Rank {
-        self.0.to_their_backrank()
+        (!self.0).backrank()
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PieceType(pub Piece);
+pub struct PieceType(pub Role);
 
 impl Default for PieceType {
     fn default() -> Self {
-        Self(Piece::Pawn)
+        Self(Role::Pawn)
     }
 }
 
-impl From<chess::Piece> for PieceType {
-    fn from(typ: chess::Piece) -> Self {
+impl From<Role> for PieceType {
+    fn from(typ: Role) -> Self {
         Self(typ)
     }
 }
 
-impl From<PieceType> for chess::Piece {
+impl From<PieceType> for Role {
     fn from(typ: PieceType) -> Self {
         typ.0
     }
 }
 
-impl PartialEq<chess::Piece> for PieceType {
-    fn eq(&self, other: &chess::Piece) -> bool {
+impl PartialEq<Role> for PieceType {
+    fn eq(&self, other: &Role) -> bool {
         self.0.eq(other)
     }
 }
 
-impl PartialEq<PieceType> for chess::Piece {
+impl PartialEq<PieceType> for Role {
     fn eq(&self, other: &PieceType) -> bool {
         self.eq(&other.0)
     }
@@ -162,12 +162,17 @@ impl fmt::Display for PieceType {
 }
 
 impl PieceType {
-    pub const PAWN: Self = Self(chess::Piece::Pawn);
-    pub const BISHOP: Self = Self(chess::Piece::Bishop);
-    pub const KNIGHT: Self = Self(chess::Piece::Knight);
-    pub const ROOK: Self = Self(chess::Piece::Rook);
-    pub const QUEEN: Self = Self(chess::Piece::Queen);
-    pub const KING: Self = Self(chess::Piece::King);
+    pub const PAWN: Self = Self(Role::Pawn);
+    pub const BISHOP: Self = Self(Role::Bishop);
+    pub const KNIGHT: Self = Self(Role::Knight);
+    pub const ROOK: Self = Self(Role::Rook);
+    pub const QUEEN: Self = Self(Role::Queen);
+    pub const KING: Self = Self(Role::King);
+
+    /// Return the index of the piece type in the order pawn, knight, bishop, rook, queen, king.
+    pub fn to_index(self) -> usize {
+        usize::from(self.0) - 1
+    }
 
     pub fn num_pieces(self) -> u8 {
         match self {
@@ -196,7 +201,7 @@ pub(super) fn spawn_pieces_on_load_game(
     // Despawn all pieces
     commands.despawn_all::<With<PieceMeta>>();
 
-    for square in chess::ALL_SQUARES.map(Square::new) {
+    for square in shakmaty::Square::ALL.map(Square::new) {
         let Some(info) = load_game.board.get_piece_meta(square) else { continue };
         let tile = tiles_map.at(square);
 

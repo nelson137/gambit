@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use chess::File;
+use shakmaty::File;
 
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
@@ -190,7 +190,7 @@ impl Command for UpdateBoardState {
         let Self { from_sq, to_sq, color, typ, promotion, is_capture } = self;
         let mut board_state = world.resource_mut::<BoardState>();
 
-        // Update `chess::Board`
+        // Update `shakmaty::Chess`
         board_state.make_board_move(from_sq, to_sq, promotion);
 
         if typ == PieceType::PAWN || is_capture {
@@ -223,7 +223,9 @@ pub struct MovePieceCompleted {
 #[cfg(test)]
 mod tests {
     use crate::{
-        game::{LoadGame, menu::test::TestMenuStateInGamePlugin, ui::GameUiPlugin},
+        game::{
+            LoadGame, board::parse_board, menu::test::TestMenuStateInGamePlugin, ui::GameUiPlugin,
+        },
         utils::GameTestPlugin,
     };
 
@@ -236,7 +238,7 @@ mod tests {
         app.add_plugins(TestMenuStateInGamePlugin);
         app.add_plugins(GameUiPlugin);
         app.update();
-        app.world_mut().trigger(LoadGame::in_game(fen.parse().unwrap(), 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap(), 0, 1));
         app.update();
         app
     }

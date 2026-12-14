@@ -1,6 +1,9 @@
 use bevy::{ecs::system::SystemParam, feathers, prelude::*, text, ui, ui_widgets};
 
-use crate::{game::LoadGame, utils::text_font};
+use crate::{
+    game::{LoadGame, board::CastleRights},
+    utils::text_font,
+};
 
 use super::MenuState;
 
@@ -289,25 +292,25 @@ impl FenInputMenuControls<'_, '_> {
 impl FenInputMenuControls<'_, '_> {
     /// Return the side to move that the radio button `entity` selects, or `None` if `entity` is
     /// neither radio button.
-    fn side_to_move_button_color(&self, entity: Entity) -> Option<chess::Color> {
+    fn side_to_move_button_color(&self, entity: Entity) -> Option<shakmaty::Color> {
         let entity_white = self.q_side_to_move_button_white.single().unwrap();
         let entity_black = self.q_side_to_move_button_black.single().unwrap();
         match entity {
-            e if e == entity_white => Some(chess::Color::White),
-            e if e == entity_black => Some(chess::Color::Black),
+            e if e == entity_white => Some(shakmaty::Color::White),
+            e if e == entity_black => Some(shakmaty::Color::Black),
             _ => None,
         }
     }
 
-    fn set_side_to_move(&mut self, color: chess::Color) {
+    fn set_side_to_move(&mut self, color: shakmaty::Color) {
         let e_white = self.q_side_to_move_button_white.single().unwrap();
         let e_black = self.q_side_to_move_button_black.single().unwrap();
         match color {
-            chess::Color::White => {
+            shakmaty::Color::White => {
                 self.commands.entity(e_white).insert(ui::Checked);
                 self.commands.entity(e_black).remove::<ui::Checked>();
             }
-            chess::Color::Black => {
+            shakmaty::Color::Black => {
                 self.commands.entity(e_white).remove::<ui::Checked>();
                 self.commands.entity(e_black).insert(ui::Checked);
             }
@@ -319,12 +322,12 @@ impl FenInputMenuControls<'_, '_> {
 impl FenInputMenuControls<'_, '_> {
     /// Return the file that the given option of the en passant file select selects, or `None` when
     /// given an entity that is not an option.
-    fn en_passant_file_option(&self, entity: Entity) -> Option<chess::File> {
+    fn en_passant_file_option(&self, entity: Entity) -> Option<shakmaty::File> {
         let index = self.q_select_options.get(entity).ok()?;
-        Some(chess::File::from_index(index.0))
+        shakmaty::File::try_from(index.0).ok()
     }
 
-    fn set_en_passant(&mut self, file: Option<chess::File>) {
+    fn set_en_passant(&mut self, file: Option<shakmaty::File>) {
         self.set_en_passant_checkbox(file.is_some());
         self.set_en_passant_file_select(file);
     }
@@ -343,7 +346,7 @@ impl FenInputMenuControls<'_, '_> {
     /// given `None`.
     ///
     /// A hidden select keeps the option that it had selected.
-    fn set_en_passant_file_select(&mut self, file: Option<chess::File>) {
+    fn set_en_passant_file_select(&mut self, file: Option<shakmaty::File>) {
         let select = self.q_en_passant_file_select.single().unwrap();
 
         let visibility = if file.is_some() { Visibility::Visible } else { Visibility::Hidden };
@@ -364,11 +367,7 @@ impl FenInputMenuControls<'_, '_> {
 
 // Castle Rights
 impl FenInputMenuControls<'_, '_> {
-    fn set_castle_rights(
-        &mut self,
-        white_rights: chess::CastleRights,
-        black_rights: chess::CastleRights,
-    ) {
+    fn set_castle_rights(&mut self, white_rights: CastleRights, black_rights: CastleRights) {
         let entity = self.q_castle_checkbox_white_kingside.single().unwrap();
         self.set_castle_right_checkbox(entity, white_rights.has_kingside());
 
@@ -733,7 +732,7 @@ fn on_side_to_move_change(
     controls.commit_fen(&mut state);
 
     let selected_color =
-        controls.side_to_move_button_color(change.value).unwrap_or(chess::Color::White);
+        controls.side_to_move_button_color(change.value).unwrap_or(shakmaty::Color::White);
     state.set_side_to_move(selected_color);
     controls.show_state(&state);
 }
@@ -775,7 +774,7 @@ fn on_en_passant_checkbox_change(
 ) {
     controls.commit_fen(&mut state);
 
-    state.set_en_passant_file(change.value.then_some(chess::File::A));
+    state.set_en_passant_file(change.value.then_some(shakmaty::File::A));
     controls.show_state(&state);
 }
 
@@ -797,7 +796,7 @@ fn ui_row_castle_rights() -> impl Scene {
         K: Component + Clone + Copy + Default + Unpin,
         Q: Component + Clone + Copy + Default + Unpin,
     >(
-        color: chess::Color,
+        color: shakmaty::Color,
         label: &str,
         kingside_marker: K,
         queenside_marker: Q,
@@ -824,9 +823,9 @@ fn ui_row_castle_rights() -> impl Scene {
                     controls.commit_fen(&mut state);
 
                     if change.value {
-                        state.add_castle_rights(color, chess::CastleRights::KingSide);
+                        state.add_castle_rights(color, CastleRights::KingSide);
                     } else {
-                        state.remove_castle_rights(color, chess::CastleRights::KingSide);
+                        state.remove_castle_rights(color, CastleRights::KingSide);
                     }
                     controls.show_state(&state);
                 })
@@ -843,9 +842,9 @@ fn ui_row_castle_rights() -> impl Scene {
                     controls.commit_fen(&mut state);
 
                     if change.value {
-                        state.add_castle_rights(color, chess::CastleRights::QueenSide);
+                        state.add_castle_rights(color, CastleRights::QueenSide);
                     } else {
-                        state.remove_castle_rights(color, chess::CastleRights::QueenSide);
+                        state.remove_castle_rights(color, CastleRights::QueenSide);
                     }
                     controls.show_state(&state);
                 })
@@ -861,14 +860,14 @@ fn ui_row_castle_rights() -> impl Scene {
         }
         Children [
             @ui_castle_rights_section(
-                chess::Color::White,
+                shakmaty::Color::White,
                 "White Castle Rights:",
                 CastleRightsWhiteKingsideCheckbox,
                 CastleRightsWhiteQueensideCheckbox,
             )
             --
             @ui_castle_rights_section(
-                chess::Color::Black,
+                shakmaty::Color::Black,
                 "Black Castle Rights:",
                 CastleRightsBlackKingsideCheckbox,
                 CastleRightsBlackQueensideCheckbox,

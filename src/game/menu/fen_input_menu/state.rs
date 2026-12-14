@@ -1,12 +1,12 @@
-use std::{
-    fmt::{self, Write},
-    num::ParseIntError,
-    str::FromStr,
-};
+use std::{fmt, num::ParseIntError, str::FromStr};
 
 use bevy::prelude::*;
+use shakmaty::{Bitboard, Chess, File, PositionError, Rank, Setup, fen::Fen};
 
-use crate::game::consts;
+use crate::game::{
+    board::{self, CastleRights},
+    consts,
+};
 
 pub(super) const DEFAULT_HALFMOVE_CLOCK: u8 = 0;
 pub(super) const DEFAULT_FULLMOVE_COUNT: u16 = 1;
@@ -29,7 +29,7 @@ pub(super) const MAX_FULLMOVE_COUNT: u16 = u16::MAX;
 /// updates whether the state is valid.
 ///
 /// The state is valid when the last commit, live check, or control edit produced a position that
-/// can become a `chess::Board`. A value that does not parse is invalid.
+/// can become a `shakmaty::Chess`. A value that does not parse is invalid.
 ///
 /// An invalid commit leaves the position as it was, so a control edit that follows builds on the
 /// position from before that commit, not on the invalid value. A control edit always changes the
@@ -37,7 +37,7 @@ pub(super) const MAX_FULLMOVE_COUNT: u16 = u16::MAX;
 /// rook. The state is then invalid until a later edit or commit produces a position that can.
 #[derive(Resource, Clone)]
 pub struct FenInputMenuState {
-    board_builder: chess::BoardBuilder,
+    setup: Setup,
     is_checked_fen_valid: bool,
     halfmove_clock: u8,
     fullmove_count: u16,
@@ -72,7 +72,7 @@ impl FenOutcome {
 impl Default for FenInputMenuState {
     fn default() -> Self {
         Self {
-            board_builder: chess::BoardBuilder::default(),
+            setup: Setup::default(),
             is_checked_fen_valid: true,
             halfmove_clock: DEFAULT_HALFMOVE_CLOCK,
             fullmove_count: DEFAULT_FULLMOVE_COUNT,
@@ -85,7 +85,7 @@ impl Default for FenInputMenuState {
 impl fmt::Debug for FenInputMenuState {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("FenInputMenuState")
-            .field("board_builder", &self.board_builder.to_string())
+            .field("setup", &self.fen())
             .field("is_checked_fen_valid", &self.is_checked_fen_valid)
             .field("halfmove_clock", &self.halfmove_clock)
             .field("fullmove_count", &self.fullmove_count)
@@ -95,7 +95,8 @@ impl fmt::Debug for FenInputMenuState {
     }
 }
 
-/// Compare the position through its FEN, because `chess::BoardBuilder` has no `PartialEq`.
+/// Compare the position through its FEN, which leaves out the move counts that the
+/// `shakmaty::Setup` holds and the state does not use.
 impl PartialEq for FenInputMenuState {
     fn eq(&self, other: &Self) -> bool {
         self.is_checked_fen_valid == other.is_checked_fen_valid
@@ -111,7 +112,7 @@ impl FenInputMenuState {
     /// Return whether the state is valid.
     ///
     /// The state is valid when the last `commit_fen`, `check_fen`, or setter produced a position
-    /// that can become a `chess::Board`.
+    /// that can become a `shakmaty::Chess`.
     pub(super) fn is_checked_fen_valid(&self) -> bool {
         self.is_checked_fen_valid
     }
@@ -128,46 +129,53 @@ impl FenInputMenuState {
     ///
     /// The canonical form has its castle rights ordered `KQkq` and both move counts present.
     pub(super) fn fen(&self) -> String {
-        let mut fen = self.board_builder.to_string();
+        let mut castle_rights = String::with_capacity(4);
+        castle_rights += self.castle_rights_white().to_fen_letters(shakmaty::Color::White);
+        castle_rights += self.castle_rights_black().to_fen_letters(shakmaty::Color::Black);
+        if castle_rights.is_empty() {
+            castle_rights.push('-');
+        }
 
-        truncate_trailing_whitespace(&mut fen);
+        let en_passant = self.setup.ep_square.map_or_else(|| "-".to_string(), |sq| sq.to_string());
 
-        // Remove the fullmove count.
-        let i = fen.rfind(' ').unwrap_or(fen.len());
-        fen.truncate(i);
-
-        truncate_trailing_whitespace(&mut fen);
-
-        // Remove the halfmove clock.
-        let i = fen.rfind(' ').unwrap_or(fen.len());
-        fen.truncate(i);
-
-        truncate_trailing_whitespace(&mut fen);
-
-        write!(&mut fen, " {} {}", self.halfmove_clock, self.fullmove_count).unwrap();
-
-        fen
+        format!(
+            "{} {} {} {} {} {}",
+            self.setup.board,
+            self.setup.turn.char(),
+            castle_rights,
+            en_passant,
+            self.halfmove_clock,
+            self.fullmove_count
+        )
     }
 
-    pub(super) fn side_to_move(&self) -> chess::Color {
-        self.board_builder.get_side_to_move()
+    pub(super) fn side_to_move(&self) -> shakmaty::Color {
+        self.setup.turn
     }
 
-    pub(super) fn en_passant_file(&self) -> Option<chess::File> {
-        self.board_builder.get_en_passant().map(|sq| sq.get_file())
+    pub(super) fn en_passant_file(&self) -> Option<File> {
+        self.setup.ep_square.map(shakmaty::Square::file)
     }
 
-    pub(super) fn castle_rights_white(&self) -> chess::CastleRights {
-        self.board_builder.get_castle_rights(chess::Color::White)
+    pub(super) fn castle_rights_white(&self) -> CastleRights {
+        self.castle_rights(shakmaty::Color::White)
     }
 
-    pub(super) fn castle_rights_black(&self) -> chess::CastleRights {
-        self.board_builder.get_castle_rights(chess::Color::Black)
+    pub(super) fn castle_rights_black(&self) -> CastleRights {
+        self.castle_rights(shakmaty::Color::Black)
+    }
+
+    fn castle_rights(&self, color: shakmaty::Color) -> CastleRights {
+        let rank = color.backrank();
+        CastleRights::new(
+            self.setup.castling_rights.contains(shakmaty::Square::from_coords(File::H, rank)),
+            self.setup.castling_rights.contains(shakmaty::Square::from_coords(File::A, rank)),
+        )
     }
 
     /// Return the state's position as a board, or an error if it cannot become one.
-    pub(super) fn try_board(&self) -> Result<chess::Board, chess::Error> {
-        try_board(&self.board_builder)
+    pub(super) fn try_board(&self) -> Result<Chess, Box<PositionError<Chess>>> {
+        board::board_from_setup(self.setup.clone())
     }
 }
 
@@ -180,9 +188,9 @@ impl FenInputMenuState {
     ///
     /// - `Unchanged`: leave the state alone. The value is the one that the state remembers as both
     ///   committed and checked.
-    /// - `Valid`: take the position of the FEN and mark the state as valid. Default a move count
-    ///   that is missing, and cap a move count that exceeds its max. Remember the state's own FEN
-    ///   as committed and checked, because the menu writes it to the FEN text input in place of the
+    /// - `Valid`: take the position of the FEN and mark the state as valid. Default a field that is
+    ///   missing, and cap a move count that exceeds its max. Remember the state's own FEN as
+    ///   committed and checked, because the menu writes it to the FEN text input in place of the
     ///   committed value.
     /// - `Invalid`: mark the state as invalid and keep its position. Remember the value as
     ///   committed and checked.
@@ -192,8 +200,8 @@ impl FenInputMenuState {
         }
 
         match parse_fen(fen) {
-            Some((board_builder, halfmove_clock, fullmove_count)) => {
-                self.board_builder = board_builder;
+            Some((setup, halfmove_clock, fullmove_count)) => {
+                self.setup = setup;
                 self.halfmove_clock = halfmove_clock;
                 self.fullmove_count = fullmove_count;
                 self.is_checked_fen_valid = true;
@@ -247,33 +255,33 @@ impl FenInputMenuState {
 // the move count setters: the state is valid when the new position can become a board, and
 // invalid otherwise.
 impl FenInputMenuState {
-    pub(super) fn set_side_to_move(&mut self, color: chess::Color) -> String {
-        self.board_builder.side_to_move(color);
+    pub(super) fn set_side_to_move(&mut self, color: shakmaty::Color) -> String {
+        self.setup.turn = color;
+        // The rank of the en passant square depends on the side to move.
+        self.setup.ep_square = self.en_passant_file().map(|file| en_passant_square(file, color));
         self.finish_control_edit()
     }
 
-    pub(super) fn set_en_passant_file(&mut self, file: Option<chess::File>) -> String {
-        self.board_builder.en_passant(file);
+    pub(super) fn set_en_passant_file(&mut self, file: Option<File>) -> String {
+        self.setup.ep_square = file.map(|file| en_passant_square(file, self.setup.turn));
         self.finish_control_edit()
     }
 
     pub(super) fn add_castle_rights(
         &mut self,
-        color: chess::Color,
-        rights: chess::CastleRights,
+        color: shakmaty::Color,
+        rights: CastleRights,
     ) -> String {
-        let castle_rights = self.board_builder.get_castle_rights(color);
-        self.board_builder.castle_rights(color, castle_rights.add(rights));
+        self.setup.castling_rights.add(castle_rook_squares(color, rights));
         self.finish_control_edit()
     }
 
     pub(super) fn remove_castle_rights(
         &mut self,
-        color: chess::Color,
-        rights: chess::CastleRights,
+        color: shakmaty::Color,
+        rights: CastleRights,
     ) -> String {
-        let castle_rights = self.board_builder.get_castle_rights(color);
-        self.board_builder.castle_rights(color, castle_rights.remove(rights));
+        self.setup.castling_rights.discard(castle_rook_squares(color, rights));
         self.finish_control_edit()
     }
 
@@ -320,54 +328,52 @@ impl FenInputMenuState {
 
 /// Parse the position of the given FEN, return `None` if it is not valid.
 ///
-/// Return the two move counts apart from the `chess::BoardBuilder`, which does not hold them.
-/// Default a move count that is missing, and cap a move count that exceeds its max. Ignore
+/// Return the two move counts apart from the `shakmaty::Setup`, whose own move counts the state
+/// does not use. Default a field that is missing, and cap a move count that exceeds its max. Ignore
 /// surrounding whitespace, and treat an empty string as the default FEN.
+///
+/// The defaults of the fields are White to move, no castle rights, no en passant square,
+/// `DEFAULT_HALFMOVE_CLOCK` and `DEFAULT_FULLMOVE_COUNT`.
+///
+/// Keep the file of the en passant square, and move the square to the rank that the side to move
+/// gives it.
 ///
 /// A FEN is valid when all of these hold:
 ///
-/// - The `chess` crate parses it.
+/// - The `shakmaty` crate parses it.
 /// - The position can become a board.
 /// - Every move count that is present parses as a `u64`.
-fn parse_fen(fen: &str) -> Option<(chess::BoardBuilder, u8, u16)> {
+fn parse_fen(fen: &str) -> Option<(Setup, u8, u16)> {
     let fen = fen.trim();
     let fen = if fen.is_empty() { consts::DEFAULT_FEN } else { fen };
 
-    let board_builder = chess::BoardBuilder::from_str(fen).ok()?;
-    try_board(&board_builder).ok()?;
+    let mut setup = Fen::from_str(fen).ok()?.into_setup();
+    setup.ep_square = setup.ep_square.map(|sq| en_passant_square(sq.file(), setup.turn));
+    board::board_from_setup(setup.clone()).ok()?;
     let (halfmove_clock, fullmove_count) = parse_move_counts(fen).ok()?;
-    Some((board_builder, halfmove_clock, fullmove_count))
+    Some((setup, halfmove_clock, fullmove_count))
 }
 
-/// Convert the given position to a board, or return an error if it cannot become one.
+/// Return the en passant square of the given file when the given color is the side to move.
 ///
-/// The conversion fails when any of these hold:
-///
-/// - A color does not have exactly one king.
-/// - The opponent of the side to move is in check.
-/// - A color has a castle right without its king and its rook on their home squares.
-///
-/// An en passant square with no pawn to capture does not fail: the board drops it.
-///
-/// Count the kings before the `chess` crate's conversion, which reads out of bounds when the side
-/// to move has no king.
-fn try_board(board_builder: &chess::BoardBuilder) -> Result<chess::Board, chess::Error> {
-    if !has_valid_kings(board_builder) {
-        return Err(chess::Error::InvalidBoard);
-    }
-
-    board_builder.try_into()
+/// The square is the one that a pawn of the other color passed over in a double move, which is on
+/// the sixth rank as seen from the side to move.
+fn en_passant_square(file: File, side_to_move: shakmaty::Color) -> shakmaty::Square {
+    shakmaty::Square::from_coords(file, side_to_move.relative_rank(Rank::Sixth))
 }
 
-/// Return whether the given position has exactly one king of each color.
-fn has_valid_kings(bb: &chess::BoardBuilder) -> bool {
-    let mut kings = [0u8; chess::NUM_COLORS];
-    for sq in chess::ALL_SQUARES {
-        if let Some((chess::Piece::King, color)) = bb[sq] {
-            kings[color.to_index()] += 1;
-        }
+/// Return the home squares of the rooks that the given color castles with under the given castle
+/// rights.
+fn castle_rook_squares(color: shakmaty::Color, rights: CastleRights) -> Bitboard {
+    let rank = color.backrank();
+    let mut squares = Bitboard::EMPTY;
+    if rights.has_kingside() {
+        squares.add(shakmaty::Square::from_coords(File::H, rank));
     }
-    kings == [1; chess::NUM_COLORS]
+    if rights.has_queenside() {
+        squares.add(shakmaty::Square::from_coords(File::A, rank));
+    }
+    squares
 }
 
 /// Parse the move counts of the given FEN.
@@ -375,19 +381,16 @@ fn has_valid_kings(bb: &chess::BoardBuilder) -> bool {
 /// Default a move count that is missing, and cap a move count that exceeds its max. A count that is
 /// present but does not parse as a `u64` is an error, which includes the empty count that a double
 /// space leaves.
+///
+/// Split the fields at a space or an underscore, which are the separators of the `shakmaty` crate.
 fn parse_move_counts(fen: &str) -> Result<(u8, u16), ParseIntError> {
-    let mut counts = fen.split(' ').skip(4).map(str::parse::<u64>);
+    let mut counts = fen.split([' ', '_']).skip(4).map(str::parse::<u64>);
     let halfmove = counts.next().transpose()?;
     let fullmove = counts.next().transpose()?;
     Ok((
         FenInputMenuState::halfmove_clock_from(halfmove),
         FenInputMenuState::fullmove_count_from(fullmove),
     ))
-}
-
-fn truncate_trailing_whitespace(s: &mut String) {
-    let trailing_len = s.len() - s.trim_end().len();
-    s.truncate(s.len() - trailing_len);
 }
 
 #[cfg(test)]
@@ -397,8 +400,7 @@ mod tests {
     /// A FEN that differs from the default FEN in the pieces, the side to move, the castle rights,
     /// and both move counts.
     ///
-    /// It has no en passant square: the `chess` crate does not print the square that a FEN holds,
-    /// and these tests do not pin the one it prints.
+    /// It has no en passant square: these tests do not pin the square that the state prints.
     const NON_DEFAULT_FEN: &str = "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 5 10";
 
     /// A FEN with White in check, which a board only allows with White to move.
@@ -412,7 +414,7 @@ mod tests {
     }
 
     mod default {
-        use chess::{CastleRights, Color};
+        use shakmaty::Color;
 
         use super::*;
 
@@ -428,7 +430,7 @@ mod tests {
             assert_eq!(CastleRights::Both, state.castle_rights_black());
             assert_eq!(0, state.halfmove_clock());
             assert_eq!(1, state.fullmove_count());
-            assert_eq!(chess::Board::default(), state.try_board().unwrap());
+            assert_eq!(Chess::default(), state.try_board().unwrap());
         }
     }
 
@@ -470,7 +472,7 @@ mod tests {
     }
 
     mod commit_fen {
-        use chess::{CastleRights, Color, File};
+        use shakmaty::{Color, EnPassantMode, Position as _};
 
         use super::*;
 
@@ -576,10 +578,7 @@ mod tests {
             assert_eq!(CastleRights::QueenSide, state.castle_rights_black());
             assert_eq!(5, state.halfmove_clock());
             assert_eq!(10, state.fullmove_count());
-            assert_eq!(
-                chess::Board::from_str(NON_DEFAULT_FEN).unwrap(),
-                state.try_board().unwrap()
-            );
+            assert_eq!(board::parse_board(NON_DEFAULT_FEN).unwrap(), state.try_board().unwrap());
         }
 
         #[test]
@@ -602,7 +601,6 @@ mod tests {
         fn invalid_fen_keeps_position_and_counts() {
             let cases = [
                 ("not a FEN", "abc"),
-                ("fewer than four fields", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq"),
                 ("not a piece", "xnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
                 ("not a side to move", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq - 0 1"),
             ];
@@ -634,6 +632,33 @@ mod tests {
                 assert_eq!(expected_halfmove, state.halfmove_clock(), "FEN: {fen:?}");
                 assert_eq!(expected_fullmove, state.fullmove_count(), "FEN: {fen:?}");
             }
+        }
+
+        #[test]
+        fn missing_fields_are_default() {
+            // A FEN with fewer than four fields, then the FEN it produces.
+            let cases = [
+                ("r3k2r/8/8/8/4P3/8/8/R3K2R b Kq", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 0 1"),
+                ("r3k2r/8/8/8/4P3/8/8/R3K2R b", "r3k2r/8/8/8/4P3/8/8/R3K2R b - - 0 1"),
+                ("r3k2r/8/8/8/4P3/8/8/R3K2R", "r3k2r/8/8/8/4P3/8/8/R3K2R w - - 0 1"),
+            ];
+
+            for (fen, expected) in cases {
+                let state = state_with(fen);
+
+                assert!(state.is_checked_fen_valid(), "FEN: {fen:?}");
+                assert_eq!(expected, state.fen(), "FEN: {fen:?}");
+            }
+        }
+
+        #[test]
+        fn underscore_separates_fields() {
+            let state = state_with("r3k2r/8/8/8/4P3/8/8/R3K2R_b_Kq_-_5_10");
+
+            assert!(state.is_checked_fen_valid());
+            assert_eq!(NON_DEFAULT_FEN, state.fen());
+            assert_eq!(5, state.halfmove_clock());
+            assert_eq!(10, state.fullmove_count());
         }
 
         #[test]
@@ -682,7 +707,7 @@ mod tests {
             }
         }
 
-        /// FENs that the `chess` crate parses, with positions that cannot become a board.
+        /// FENs that the `shakmaty` crate parses, with positions that cannot become a board.
         const UNLOADABLE_FENS: [(&str, &str); 5] = [
             ("no kings", "8/8/8/8/8/8/8/8 w - - 0 1"),
             ("no king for the side to move", "4k3/8/8/8/8/8/8/8 w - - 0 1"),
@@ -717,7 +742,7 @@ mod tests {
             assert!(state.is_checked_fen_valid());
             assert_eq!(Some(File::E), state.en_passant_file());
             // The board drops an en passant square that has no pawn to capture.
-            assert_eq!(None, state.try_board().unwrap().en_passant());
+            assert_eq!(None, state.try_board().unwrap().ep_square(EnPassantMode::Always));
         }
 
         #[test]
@@ -790,7 +815,7 @@ mod tests {
     }
 
     mod check_fen {
-        use chess::{CastleRights, Color};
+        use shakmaty::Color;
 
         use super::*;
 
@@ -852,6 +877,7 @@ mod tests {
                 ("empty", "", true),
                 ("only whitespace", " \t\n ", true),
                 ("surrounded by whitespace", " \tr3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 5 10\n ", true),
+                ("fewer than four fields", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq", true),
                 ("no move counts", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq -", true),
                 ("no fullmove", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 7", true),
                 ("move counts over their max", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 300 70000", true),
@@ -868,7 +894,6 @@ mod tests {
                     false,
                 ),
                 ("not a FEN", "abc", false),
-                ("fewer than four fields", "r3k2r/8/8/8/4P3/8/8/R3K2R b Kq", false),
             ];
 
             for (case, fen, expected_valid) in cases {
@@ -908,7 +933,7 @@ mod tests {
     }
 
     mod setters {
-        use chess::{CastleRights, Color, File};
+        use shakmaty::Color;
 
         use super::*;
 
@@ -935,7 +960,7 @@ mod tests {
 
             let fen = state.set_en_passant_file(Some(File::E));
 
-            // Only the file is asserted: the rank is the `chess` crate's, which is not pinned.
+            // Only the file is asserted: the rank is not pinned.
             let fields = fen.split(' ').collect::<Vec<_>>();
             assert_eq!(["r3k2r/8/8/8/4P3/8/8/R3K2R", "b", "Kq"], fields[..3]);
             assert!(fields[3].starts_with('e'), "FEN: {fen:?}");
@@ -1158,154 +1183,6 @@ mod tests {
                 // The FEN that the setter returns is remembered as committed and checked.
                 assert_eq!(FenOutcome::Unchanged, state.commit_fen(&fen), "setter: {setter}");
                 assert_eq!(FenOutcome::Unchanged, state.check_fen(&fen), "setter: {setter}");
-            }
-        }
-    }
-
-    mod try_board {
-        use super::*;
-
-        #[test]
-        fn accepts_position_with_valid_kings() {
-            for fen in [consts::DEFAULT_FEN, NON_DEFAULT_FEN, WHITE_IN_CHECK_FEN] {
-                let board_builder = chess::BoardBuilder::from_str(fen).unwrap();
-
-                assert_eq!(
-                    chess::Board::from_str(fen).ok(),
-                    try_board(&board_builder).ok(),
-                    "FEN: {fen:?}"
-                );
-            }
-        }
-
-        #[test]
-        fn rejects_position_without_king() {
-            // The `chess` crate's conversion would read out of bounds on the first three, where the
-            // side to move has no king, and abort the test run.
-            let cases = [
-                ("no kings", "8/8/8/8/8/8/8/8 w - - 0 1"),
-                ("no white king, white to move", "4k3/8/8/8/8/8/8/8 w - - 0 1"),
-                ("no black king, black to move", "8/8/8/8/8/8/8/4K3 b - - 0 1"),
-                ("no white king, black to move", "4k3/8/8/8/8/8/8/8 b - - 0 1"),
-            ];
-
-            for (case, fen) in cases {
-                let board_builder = chess::BoardBuilder::from_str(fen).unwrap();
-
-                assert!(try_board(&board_builder).is_err(), "case: {case}");
-            }
-        }
-
-        #[test]
-        fn rejects_position_with_extra_king() {
-            let cases = [
-                ("two white kings", "4k3/8/8/8/8/8/8/2K1K3 w - - 0 1"),
-                ("two black kings", "2k1k3/8/8/8/8/8/8/4K3 w - - 0 1"),
-                ("two white kings, black to move", "4k3/8/8/8/4K3/8/8/4K3 b - - 0 1"),
-                ("two kings of each color", "4k3/4K3/8/8/8/8/4k3/4K3 w - - 0 1"),
-            ];
-
-            for (case, fen) in cases {
-                let board_builder = chess::BoardBuilder::from_str(fen).unwrap();
-
-                assert!(
-                    matches!(try_board(&board_builder), Err(chess::Error::InvalidBoard)),
-                    "case: {case}"
-                );
-            }
-        }
-    }
-
-    mod has_valid_kings {
-        use super::*;
-
-        fn fen_has_valid_kings(fen: &str) -> bool {
-            has_valid_kings(&chess::BoardBuilder::from_str(fen).unwrap())
-        }
-
-        #[test]
-        fn accepts_one_king_of_each_color() {
-            let cases = [
-                ("default position", consts::DEFAULT_FEN),
-                ("non-default position", NON_DEFAULT_FEN),
-                ("kings only", "4k3/8/8/8/8/8/8/4K3 w - - 0 1"),
-                ("kings only, colors swapped", "4K3/8/8/8/8/8/8/4k3 w - - 0 1"),
-                ("kings on the first and the last square", "7k/8/8/8/8/8/8/K7 w - - 0 1"),
-                (
-                    "kings on the first and the last square, colors swapped",
-                    "7K/8/8/8/8/8/8/k7 w - - 0 1",
-                ),
-                // Only the kings are counted: these positions cannot become a board.
-                ("adjacent kings", "8/8/8/8/8/8/8/3kK3 w - - 0 1"),
-                ("opponent of the side to move in check", "4k3/8/8/8/4R3/8/8/4K3 w - - 0 1"),
-            ];
-
-            for (case, fen) in cases {
-                assert!(fen_has_valid_kings(fen), "case: {case}");
-            }
-        }
-
-        #[test]
-        fn rejects_missing_king() {
-            let cases = [
-                ("no pieces", "8/8/8/8/8/8/8/8 w - - 0 1"),
-                ("no kings", "rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR w - - 0 1"),
-                ("white king only", "K7/8/8/8/8/8/8/8 w - - 0 1"),
-                ("black king only", "k7/8/8/8/8/8/8/8 w - - 0 1"),
-                ("no black king", "rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQ - 0 1"),
-                ("no white king", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR w kq - 0 1"),
-            ];
-
-            for (case, fen) in cases {
-                assert!(!fen_has_valid_kings(fen), "case: {case}");
-            }
-        }
-
-        #[test]
-        fn rejects_two_kings_of_one_color() {
-            let cases = [
-                ("two white kings", "8/8/8/8/8/8/8/2K1K3 w - - 0 1"),
-                ("two black kings", "2k1k3/8/8/8/8/8/8/8 w - - 0 1"),
-                ("two white kings, separated", "7K/8/8/8/8/8/8/K7 w - - 0 1"),
-                ("two black kings, separated", "7k/8/8/8/8/8/8/k7 w - - 0 1"),
-            ];
-
-            for (case, fen) in cases {
-                assert!(!fen_has_valid_kings(fen), "case: {case}");
-            }
-        }
-
-        #[test]
-        fn rejects_extra_king() {
-            // Three kings on e1, e4 and e8 in every coloring.
-            let kings = ['K', 'k'];
-            for e8 in kings {
-                for e4 in kings {
-                    for e1 in kings {
-                        let fen = format!("4{e8}3/8/8/8/4{e4}3/8/8/4{e1}3 w - - 0 1");
-
-                        assert!(!fen_has_valid_kings(&fen), "FEN: {fen:?}");
-                    }
-                }
-            }
-
-            let cases = [
-                ("extra white king on the last square", "7K/8/8/8/8/8/8/K6k w - - 0 1"),
-                ("extra black king on the last square", "7k/8/8/8/8/8/8/k6K w - - 0 1"),
-                ("two kings of each color", "4k3/4K3/8/8/8/8/4k3/4K3 w - - 0 1"),
-                ("two kings of each color, by color", "8/8/8/8/8/8/8/KK4kk w - - 0 1"),
-                (
-                    "extra white king in the start position",
-                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBKKBNR w KQkq - 0 1",
-                ),
-                (
-                    "extra black king in the start position",
-                    "rnbkkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                ),
-            ];
-
-            for (case, fen) in cases {
-                assert!(!fen_has_valid_kings(fen), "case: {case}");
             }
         }
     }

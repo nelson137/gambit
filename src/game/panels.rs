@@ -270,13 +270,13 @@ impl ops::Index<PieceType> for ColorCaptureImages {
     type Output = PieceCaptureImages;
 
     fn index(&self, index: PieceType) -> &Self::Output {
-        self.0.index(index.0 as usize)
+        self.0.index(index.to_index())
     }
 }
 
 impl ops::IndexMut<PieceType> for ColorCaptureImages {
     fn index_mut(&mut self, index: PieceType) -> &mut Self::Output {
-        self.0.index_mut(index.0 as usize)
+        self.0.index_mut(index.to_index())
     }
 }
 
@@ -374,7 +374,7 @@ impl FromWorld for CaptureImages {
 mod tests {
     use bevy::asset::AssetPath;
 
-    use crate::utils::GameTestPlugin;
+    use crate::{game::board::parse_board, utils::GameTestPlugin};
 
     use super::*;
 
@@ -558,7 +558,7 @@ mod tests {
         #[test]
         fn sets_count_of_every_capture_display_from_capture_state() {
             // White has captured three pawns and a knight, and Black five pawns and both rooks.
-            let board = "r1bqkbnr/ppppp3/8/8/8/8/PPP5/1NBQKBN1 w - - 0 1".parse().unwrap();
+            let board = parse_board("r1bqkbnr/ppppp3/8/8/8/8/PPP5/1NBQKBN1 w - - 0 1").unwrap();
             let mut app = build_app();
             app.insert_resource(CaptureState::from_board(&board));
 
@@ -630,7 +630,7 @@ mod tests {
             let black_label = find_material_advantage_label(app.world_mut(), PieceColor::BLACK);
 
             for (case, expected_white, expected_black, fen) in CASES {
-                app.insert_resource(CaptureState::from_board(&fen.parse().unwrap()));
+                app.insert_resource(CaptureState::from_board(&parse_board(fen).unwrap()));
 
                 app.update();
 

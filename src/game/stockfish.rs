@@ -11,6 +11,7 @@ use std::{
 
 use bevy::{prelude::*, tasks::IoTaskPool};
 use crossbeam_channel::{Receiver, TryRecvError, unbounded};
+use shakmaty::Position as _;
 
 use crate::game::eval_bar::EvaluationUpdate;
 
@@ -430,7 +431,7 @@ fn set_stockfish_player_color_on_load_game(
     load_game: On<LoadGame>,
     mut player_color: ResMut<StockfishPlayerColor>,
 ) {
-    let primary_color = PieceColor(load_game.board.side_to_move());
+    let primary_color = PieceColor(load_game.board.turn());
     player_color.0 = !primary_color;
 }
 

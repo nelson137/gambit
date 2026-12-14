@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use shakmaty::Position as _;
 
 use super::board::{BoardState, MovePieceCompleted, PieceColor};
 
@@ -28,9 +29,7 @@ impl PlayGameAudio {
         mut commands: Commands,
         board_state: Res<BoardState>,
     ) {
-        let checkers = *board_state.board().checkers();
-
-        commands.trigger(if checkers != chess::EMPTY {
+        commands.trigger(if board_state.board().is_check() {
             PlayGameAudio::MoveCheck
         } else if move_piece_completed.is_promotion {
             PlayGameAudio::Promote

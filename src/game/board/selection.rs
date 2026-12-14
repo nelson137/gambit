@@ -422,7 +422,7 @@ impl DisableLastMove {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::board::{PieceColor, PieceType, PromotingPiece};
+    use crate::game::board::{PieceColor, PieceType, PromotingPiece, parse_board};
 
     use super::*;
 
@@ -620,7 +620,7 @@ mod tests {
     fn unselected_starts_dragging_on_mouse_down_on_piece() {
         let mut app = build_app();
         // The white pawn on `d4` can move to `d5` and capture on `e5`
-        let board = "4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1".parse().unwrap();
+        let board = parse_board("4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1").unwrap();
         app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
         app.update();
 
@@ -747,7 +747,7 @@ mod tests {
         let mut app = build_app();
         // The white pawn on `d4` can move to `d5` and capture on `e5`, and the white pawn on `g4`
         // can move to `g5` and capture on `h5`
-        let board = "4k3/8/8/4p2p/3P2P1/8/8/4K3 w - - 0 1".parse().unwrap();
+        let board = parse_board("4k3/8/8/4p2p/3P2P1/8/8/4K3 w - - 0 1").unwrap();
         app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
         app.update();
         // Select `d4`
@@ -775,7 +775,7 @@ mod tests {
     fn selected_unselects_on_mouse_down_when_not_on_a_piece() {
         let mut app = build_app();
         // The white pawn on `d4` can move to `d5` and capture on `e5`
-        let board = "4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1".parse().unwrap();
+        let board = parse_board("4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1").unwrap();
         app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
         app.update();
         // Select `d4`
@@ -922,7 +922,7 @@ mod tests {
         // - The pawn is still dragging, so the cursor stays on the grabbing cursor
 
         let mut app = build_app();
-        let board = "8/P7/8/8/8/8/8/k6K w - - 0 1".parse().unwrap();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
         app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
         app.update();
 

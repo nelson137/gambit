@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr, sync::LazyLock};
+use std::{fmt, sync::LazyLock};
 
 use bevy::{
     color::palettes,
@@ -11,6 +11,9 @@ use bevy::{
     ui_widgets::{Activate, ListBox, ValueChange},
     window::PrimaryWindow,
 };
+use shakmaty::Chess;
+
+use crate::game::board::parse_board;
 
 use super::{
     super::{GameMenuDimLayer, MenuState, create_theme},
@@ -22,10 +25,8 @@ static RED: LazyLock<String> = LazyLock::new(|| palettes::css::RED.to_hex());
 
 /// A FEN that differs from the default FEN in every position control.
 ///
-/// `FenBuilder::non_default` builds the same FEN. The en passant square is `e4` and not the `e3` of
-/// a standard FEN because the `chess` crate prints the square of the pawn that can be captured, and
-/// that is the form in which the menu shows the FEN.
-const NON_DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - e4 5 10";
+/// `FenBuilder::non_default` builds the same FEN.
+const NON_DEFAULT_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - e3 5 10";
 
 /// A FEN with White in check, which a board only allows with White to move.
 const WHITE_IN_CHECK_FEN: &str = "4k3/8/8/8/4r3/8/8/4K3 w - - 0 1";
@@ -37,16 +38,27 @@ const NO_H1_ROOK_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w Qkq 
 const CASTLE_RIGHT_WITHOUT_ROOK_FEN: &str =
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1 w KQkq - 0 1";
 
+/// A builder for a FEN of the default position, with the given position controls.
 #[derive(Clone)]
 struct FenBuilder {
-    bb: chess::BoardBuilder,
+    side_to_move: shakmaty::Color,
+    en_passant: Option<shakmaty::File>,
+    castle_rights_white: CastleRights,
+    castle_rights_black: CastleRights,
     halfmove_clock: u8,
     fullmove_count: u16,
 }
 
 impl Default for FenBuilder {
     fn default() -> Self {
-        Self { bb: default(), halfmove_clock: 0, fullmove_count: 1 }
+        Self {
+            side_to_move: shakmaty::Color::White,
+            en_passant: None,
+            castle_rights_white: CastleRights::Both,
+            castle_rights_black: CastleRights::Both,
+            halfmove_clock: 0,
+            fullmove_count: 1,
+        }
     }
 }
 
@@ -54,26 +66,26 @@ impl FenBuilder {
     /// Return a builder for `NON_DEFAULT_FEN`.
     fn non_default() -> Self {
         Self::default()
-            .side_to_move(chess::Color::Black)
-            .en_passant(Some(chess::File::E))
-            .castle_rights(chess::CastleRights::NoRights, chess::CastleRights::NoRights)
+            .side_to_move(shakmaty::Color::Black)
+            .en_passant(Some(shakmaty::File::E))
+            .castle_rights(CastleRights::NoRights, CastleRights::NoRights)
             .halfmove_clock(5)
             .fullmove_count(10)
     }
 
-    fn side_to_move(mut self, color: chess::Color) -> Self {
-        self.bb.side_to_move(color);
+    fn side_to_move(mut self, color: shakmaty::Color) -> Self {
+        self.side_to_move = color;
         self
     }
 
-    fn en_passant(mut self, file: Option<chess::File>) -> Self {
-        self.bb.en_passant(file);
+    fn en_passant(mut self, file: Option<shakmaty::File>) -> Self {
+        self.en_passant = file;
         self
     }
 
-    fn castle_rights(mut self, white: chess::CastleRights, black: chess::CastleRights) -> Self {
-        self.bb.castle_rights(chess::Color::White, white);
-        self.bb.castle_rights(chess::Color::Black, black);
+    fn castle_rights(mut self, white: CastleRights, black: CastleRights) -> Self {
+        self.castle_rights_white = white;
+        self.castle_rights_black = black;
         self
     }
 
@@ -90,9 +102,28 @@ impl FenBuilder {
 
 impl fmt::Display for FenBuilder {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let bb_fen = self.bb.to_string();
-        let bb_fen = &bb_fen[..bb_fen.len() - " 0 1".len()];
-        write!(f, "{bb_fen} {} {}", self.halfmove_clock, self.fullmove_count)
+        let mut castle_rights = String::new();
+        castle_rights += self.castle_rights_white.to_fen_letters(shakmaty::Color::White);
+        castle_rights += self.castle_rights_black.to_fen_letters(shakmaty::Color::Black);
+        if castle_rights.is_empty() {
+            castle_rights.push('-');
+        }
+
+        // The en passant square is on the sixth rank as seen from the side to move.
+        let en_passant_rank = self.side_to_move.fold_wb('6', '3');
+        let en_passant = self
+            .en_passant
+            .map_or_else(|| "-".to_string(), |file| format!("{}{en_passant_rank}", file.char()));
+
+        write!(
+            f,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR {} {} {} {} {}",
+            self.side_to_move.char(),
+            castle_rights,
+            en_passant,
+            self.halfmove_clock,
+            self.fullmove_count
+        )
     }
 }
 
@@ -130,7 +161,7 @@ impl PartialEq<FenBuilder> for &str {
 ///
 /// Each entry holds the board, the halfmove clock, and the fullmove count of one `LoadGame`.
 #[derive(Resource, Default)]
-struct LoadedGames(Vec<(chess::Board, u8, u16)>);
+struct LoadedGames(Vec<(Chess, u8, u16)>);
 
 /// An app that runs the FEN input menu, with helpers that drive it the way a user does.
 struct TestBed {
@@ -175,7 +206,7 @@ impl TestBed {
 
         app.init_resource::<LoadedGames>();
         app.add_observer(|load: On<LoadGame>, mut loaded_games: ResMut<LoadedGames>| {
-            let game = (load.board, load.half_move_clock, load.full_move_count);
+            let game = (load.board.clone(), load.half_move_clock, load.full_move_count);
             loaded_games.0.push(game);
         });
 
@@ -371,7 +402,7 @@ impl TestBed {
     /// Each assert message names its control and `case`.
     #[track_caller]
     fn assert_position_controls(&mut self, expected: &FenBuilder, case: &str) {
-        let white_to_move = expected.bb.get_side_to_move() == chess::Color::White;
+        let white_to_move = expected.side_to_move == shakmaty::Color::White;
         assert_eq!(
             white_to_move,
             self.get_side_to_move_button_white(),
@@ -383,7 +414,7 @@ impl TestBed {
             "side to move black | case: {case}"
         );
 
-        let file = expected.bb.get_en_passant().map(|sq| sq.get_file());
+        let file = expected.en_passant;
         let vis = if file.is_some() { Visibility::Visible } else { Visibility::Hidden };
         assert_eq!(
             file.is_some(),
@@ -399,8 +430,8 @@ impl TestBed {
             assert_eq!(file, self.get_en_passant_file_select(), "en passant file | case: {case}");
         }
 
-        let white = expected.bb.get_castle_rights(chess::Color::White);
-        let black = expected.bb.get_castle_rights(chess::Color::Black);
+        let white = expected.castle_rights_white;
+        let black = expected.castle_rights_black;
         let (w_k, w_q) = (white.has_kingside(), white.has_queenside());
         let (b_k, b_q) = (black.has_kingside(), black.has_queenside());
         assert_eq!(w_k, self.get_castle_rights_w_k(), "white kingside | case: {case}");
@@ -479,10 +510,10 @@ impl TestBed {
         self.element_mut::<SideToMoveRadioButtonBlack>().contains::<ui::Checked>()
     }
 
-    fn select_side_to_move(&mut self, color: chess::Color) {
+    fn select_side_to_move(&mut self, color: shakmaty::Color) {
         let button_id = match color {
-            chess::Color::White => self.element_id::<SideToMoveRadioButtonWhite>(),
-            chess::Color::Black => self.element_id::<SideToMoveRadioButtonBlack>(),
+            shakmaty::Color::White => self.element_id::<SideToMoveRadioButtonWhite>(),
+            shakmaty::Color::Black => self.element_id::<SideToMoveRadioButtonBlack>(),
         };
         let mut group = self.element_mut::<SideToMoveRadioGroup>();
         group.trigger(move |source| ValueChange { source, value: button_id, is_final: true });
@@ -503,22 +534,22 @@ impl TestBed {
 
     /// Return the file of the option that is selected in the en passant file select, or `None`
     /// unless exactly one option is selected.
-    fn get_en_passant_file_select(&mut self) -> Option<chess::File> {
+    fn get_en_passant_file_select(&mut self) -> Option<shakmaty::File> {
         let world = self.app.world_mut();
         let mut q_selected =
             world.query_filtered::<&feathers::controls::OptionIndex, With<ui::Selected>>();
-        q_selected.single(world).ok().map(|index| chess::File::from_index(index.0))
+        q_selected.single(world).ok().and_then(|index| shakmaty::File::try_from(index.0).ok())
     }
 
     /// Select the option of the given file in the en passant file select.
     ///
     /// The test bed has no pointer, so send what the list of the select sends for a click on an
     /// option: a change to that option.
-    fn set_en_passant_file(&mut self, file: chess::File) {
+    fn set_en_passant_file(&mut self, file: shakmaty::File) {
         let world = self.app.world_mut();
         let mut q_options = world.query::<(Entity, &feathers::controls::OptionIndex)>();
         let mut options = q_options.iter(world);
-        let (option, _) = options.find(|(_, index)| index.0 == file.to_index()).unwrap();
+        let (option, _) = options.find(|(_, index)| index.0 == file.to_usize()).unwrap();
         let mut q_list = world.query_filtered::<Entity, With<ListBox>>();
         let list = q_list.single(world).unwrap();
         world.entity_mut(list).trigger(|source| ValueChange {
@@ -615,7 +646,7 @@ impl TestBed {
         self.update(1);
     }
 
-    fn get_loaded_games(&self) -> &[(chess::Board, u8, u16)] {
+    fn get_loaded_games(&self) -> &[(Chess, u8, u16)] {
         &self.app.world().resource::<LoadedGames>().0
     }
 }
@@ -765,23 +796,23 @@ mod on_menu_enter {
 const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 9] = [
     (
         "side to move",
-        |f| f.side_to_move(chess::Color::White),
-        |t| t.select_side_to_move(chess::Color::White),
+        |f| f.side_to_move(shakmaty::Color::White),
+        |t| t.select_side_to_move(shakmaty::Color::White),
     ),
     ("en passant checkbox", |f| f.en_passant(None), |t| t.set_en_passant_checkbox(false)),
     (
         "en passant file",
-        |f| f.en_passant(Some(chess::File::B)),
-        |t| t.set_en_passant_file(chess::File::B),
+        |f| f.en_passant(Some(shakmaty::File::B)),
+        |t| t.set_en_passant_file(shakmaty::File::B),
     ),
     (
         "castle rights kingside",
-        |f| f.castle_rights(chess::CastleRights::KingSide, chess::CastleRights::NoRights),
+        |f| f.castle_rights(CastleRights::KingSide, CastleRights::NoRights),
         |t| t.set_castle_rights_w_k(true),
     ),
     (
         "castle rights queenside",
-        |f| f.castle_rights(chess::CastleRights::QueenSide, chess::CastleRights::NoRights),
+        |f| f.castle_rights(CastleRights::QueenSide, CastleRights::NoRights),
         |t| t.set_castle_rights_w_q(true),
     ),
     ("halfmove clock", |f| f.halfmove_clock(50), |t| t.commit_halfmove_clock("50")),
@@ -791,7 +822,7 @@ const CONTROL_EDITS: [(&str, fn(FenBuilder) -> FenBuilder, fn(&mut TestBed)); 9]
 ];
 
 mod fen_input_commit {
-    use chess::File::*;
+    use shakmaty::File::*;
 
     use super::*;
 
@@ -841,7 +872,7 @@ mod fen_input_commit {
                 "one castle right per color",
                 FenBuilder::default()
                     .en_passant(Some(B))
-                    .castle_rights(chess::CastleRights::KingSide, chess::CastleRights::QueenSide)
+                    .castle_rights(CastleRights::KingSide, CastleRights::QueenSide)
                     .halfmove_clock(7)
                     .fullmove_count(20),
             ),
@@ -998,7 +1029,7 @@ mod fen_input_commit {
 }
 
 mod fen_input_validation {
-    use chess::Color::*;
+    use shakmaty::Color::*;
 
     use super::*;
 
@@ -1155,7 +1186,7 @@ mod fen_input_validation {
 }
 
 mod fen_input_parsing {
-    use chess::File::*;
+    use shakmaty::File::*;
 
     use super::*;
 
@@ -1391,7 +1422,7 @@ mod fen_input_parsing {
     fn rejects_fen_that_cannot_become_board() {
         let mut test_bed = TestBed::new();
 
-        // FENs that the `chess` crate parses, with positions that cannot become a board.
+        // FENs that the `shakmaty` crate parses, with positions that cannot become a board.
         let cases = [
             ("no kings", "8/8/8/8/8/8/8/8 w - - 0 1"),
             ("castle right without its rook", CASTLE_RIGHT_WITHOUT_ROOK_FEN),
@@ -1496,7 +1527,7 @@ mod fen_input_enter_key {
         // The menu opens with the focus on the empty FEN text input.
         test_bed.press_enter();
 
-        assert_eq!([(chess::Board::default(), 0, 1)], test_bed.get_loaded_games());
+        assert_eq!([(Chess::default(), 0, 1)], test_bed.get_loaded_games());
     }
 
     #[test]
@@ -1505,7 +1536,7 @@ mod fen_input_enter_key {
 
         // Not in canonical form, and with pieces that only the value holds.
         let typed = "  r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w qkQK - 300 4  ";
-        let expected_board = chess::Board::from_str(typed.trim()).unwrap();
+        let expected_board = parse_board(typed.trim()).unwrap();
 
         test_bed.type_fen_input_value(typed);
         test_bed.press_enter();
@@ -1532,7 +1563,7 @@ mod fen_input_enter_key {
     fn loads_valid_fen_typed_after_rejected_fen() {
         let mut test_bed = TestBed::new();
 
-        let expected_board = chess::Board::from_str(NON_DEFAULT_FEN).unwrap();
+        let expected_board = parse_board(NON_DEFAULT_FEN).unwrap();
 
         test_bed.type_fen_input_value("abc");
         test_bed.press_enter();
@@ -1563,7 +1594,7 @@ mod fen_input_enter_key {
 }
 
 mod side_to_move {
-    use chess::{ALL_COLORS, Color::*};
+    use shakmaty::Color::*;
 
     use super::*;
 
@@ -1572,7 +1603,7 @@ mod side_to_move {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for color in ALL_COLORS {
+        for color in shakmaty::Color::ALL {
             let expected_fen = FenBuilder::non_default().side_to_move(color);
 
             test_bed.select_side_to_move(color);
@@ -1587,7 +1618,7 @@ mod side_to_move {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for color in ALL_COLORS {
+        for color in shakmaty::Color::ALL {
             let expected_fen = FenBuilder::non_default().side_to_move(color);
 
             test_bed.select_side_to_move(color);
@@ -1601,7 +1632,7 @@ mod side_to_move {
         let mut test_bed = TestBed::new();
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
 
-        for color in ALL_COLORS {
+        for color in shakmaty::Color::ALL {
             let expected_fen = FenBuilder::non_default().side_to_move(color);
 
             test_bed.commit_fen_input_value("abc");
@@ -1649,7 +1680,7 @@ mod side_to_move {
 
 mod en_passant {
     use bevy::prelude::Visibility::*;
-    use chess::File::*;
+    use shakmaty::File::*;
 
     use super::*;
 
@@ -1664,7 +1695,7 @@ mod en_passant {
     ///
     /// The non-default FEN has en passant on file E, so the edits start with the file select, which
     /// is showing, and uncheck the checkbox before they check it.
-    const CASES: [(&str, Option<chess::File>, Visibility, fn(&mut TestBed)); 4] = [
+    const CASES: [(&str, Option<shakmaty::File>, Visibility, fn(&mut TestBed)); 4] = [
         ("file B", Some(B), Visible, |t| t.set_en_passant_file(B)),
         ("file H", Some(H), Visible, |t| t.set_en_passant_file(H)),
         ("uncheck", None, Hidden, |t| t.set_en_passant_checkbox(false)),
@@ -1751,7 +1782,7 @@ mod en_passant {
 }
 
 mod castle_rights {
-    use chess::CastleRights::{self, *};
+    use CastleRights::*;
 
     use super::*;
 
@@ -1887,7 +1918,7 @@ mod castle_rights {
 }
 
 mod halfmove_clock {
-    use chess::Color::*;
+    use shakmaty::Color::*;
 
     use super::*;
 
@@ -2579,14 +2610,14 @@ mod load_button {
 
         test_bed.activate_load_button();
 
-        assert_eq!([(chess::Board::default(), 0, 1)], test_bed.get_loaded_games());
+        assert_eq!([(Chess::default(), 0, 1)], test_bed.get_loaded_games());
     }
 
     #[test]
     fn loads_committed_fen() {
         let mut test_bed = TestBed::new();
 
-        let expected_board = chess::Board::from_str(NON_DEFAULT_FEN).unwrap();
+        let expected_board = parse_board(NON_DEFAULT_FEN).unwrap();
 
         test_bed.commit_fen_input_value(NON_DEFAULT_FEN);
         test_bed.activate_load_button();
@@ -2600,7 +2631,7 @@ mod load_button {
 
         // Not in canonical form, and with pieces that only the value holds.
         let typed = "  r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w qkQK - 300 4  ";
-        let expected_board = chess::Board::from_str(typed.trim()).unwrap();
+        let expected_board = parse_board(typed.trim()).unwrap();
 
         test_bed.type_fen_input_value(typed);
         test_bed.activate_load_button();

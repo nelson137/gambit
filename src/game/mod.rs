@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use shakmaty::Chess;
 
 use crate::cli::CliArgs;
 
@@ -61,7 +62,7 @@ fn load_game_on_startup(world: &mut World) {
 
 #[derive(Event)]
 pub struct LoadGame {
-    pub board: chess::Board,
+    pub board: Chess,
     pub menu_state: MenuState,
     pub half_move_clock: u8,
     pub full_move_count: u16,
@@ -69,7 +70,7 @@ pub struct LoadGame {
 
 impl LoadGame {
     pub fn new(
-        board: chess::Board,
+        board: Chess,
         half_move_clock: u8,
         full_move_count: u16,
         menu_state: MenuState,
@@ -77,13 +78,13 @@ impl LoadGame {
         Self { board, half_move_clock, full_move_count, menu_state }
     }
 
-    pub fn in_game(board: chess::Board, half_move_clock: u8, full_move_count: u16) -> Self {
+    pub fn in_game(board: Chess, half_move_clock: u8, full_move_count: u16) -> Self {
         Self::new(board, half_move_clock, full_move_count, MenuState::Game)
     }
 
     #[cfg(test)]
     pub fn in_game_default() -> Self {
-        Self::in_game(chess::Board::default(), 0, 0)
+        Self::in_game(Chess::default(), 0, 0)
     }
 
     pub fn in_menu() -> Self {

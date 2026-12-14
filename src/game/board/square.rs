@@ -1,16 +1,22 @@
 use std::{fmt, hash::Hash, str::FromStr};
 
 use bevy::prelude::*;
-use chess::{File, Rank};
+use shakmaty::{File, Rank};
 
 use super::PieceColor;
 
-#[derive(Component, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct Square(pub chess::Square);
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Square(pub shakmaty::Square);
+
+impl Default for Square {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 macro_rules! define_square_consts {
     ($($labels:ident),+ $(,)?) => {
-        $(pub const $labels: Self = Self(chess::Square::$labels);)+
+        $(pub const $labels: Self = Self(shakmaty::Square::$labels);)+
     }
 }
 
@@ -28,26 +34,26 @@ impl Square {
 }
 
 impl Square {
-    pub const DEFAULT: Self = Self(chess::Square::A1);
+    pub const DEFAULT: Self = Self(shakmaty::Square::A1);
 
     pub fn file_to_char(file: File) -> char {
-        (b'a' + file.to_index() as u8) as char
+        file.char()
     }
 
     pub fn rank_to_char(rank: Rank) -> char {
-        (b'0' + rank.to_index() as u8 + 1) as char
+        rank.char()
     }
 
-    pub const fn new(square: chess::Square) -> Self {
+    pub const fn new(square: shakmaty::Square) -> Self {
         Self(square)
     }
 
     pub fn from_coords(rank: Rank, file: File) -> Self {
-        Self::new(chess::Square::make_square(rank, file))
+        Self::new(shakmaty::Square::from_coords(file, rank))
     }
 
     pub fn get_file(self) -> File {
-        self.0.get_file()
+        self.0.file()
     }
 
     pub fn file_char(self) -> char {
@@ -55,7 +61,7 @@ impl Square {
     }
 
     pub fn get_rank(self) -> Rank {
-        self.0.get_rank()
+        self.0.rank()
     }
 
     pub fn rank_char(self) -> char {
@@ -63,35 +69,35 @@ impl Square {
     }
 
     pub fn forward(self, color: PieceColor) -> Option<Self> {
-        self.0.forward(color.0).map(Self)
+        self.0.offset(color.0.fold_wb(8, -8)).map(Self)
     }
 
     pub fn backward(self, color: PieceColor) -> Option<Self> {
-        self.0.backward(color.0).map(Self)
+        self.0.offset(color.0.fold_wb(-8, 8)).map(Self)
     }
 }
 
-impl From<chess::Square> for Square {
-    fn from(square: chess::Square) -> Self {
+impl From<shakmaty::Square> for Square {
+    fn from(square: shakmaty::Square) -> Self {
         Self(square)
     }
 }
 
 impl FromStr for Square {
-    type Err = chess::Error;
+    type Err = shakmaty::ParseSquareError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self(chess::Square::from_str(s)?))
+        Ok(Self(shakmaty::Square::from_str(s)?))
     }
 }
 
-impl PartialEq<chess::Square> for Square {
-    fn eq(&self, other: &chess::Square) -> bool {
+impl PartialEq<shakmaty::Square> for Square {
+    fn eq(&self, other: &shakmaty::Square) -> bool {
         self.0.eq(other)
     }
 }
 
-impl PartialEq<Square> for chess::Square {
+impl PartialEq<Square> for shakmaty::Square {
     fn eq(&self, other: &Square) -> bool {
         self.eq(&other.0)
     }

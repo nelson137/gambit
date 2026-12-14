@@ -1,7 +1,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use bevy::{prelude::*, ui::RelativeCursorPosition};
-use chess::{File, Rank};
+use shakmaty::{File, Rank};
 
 use crate::utils::text_font;
 
@@ -29,13 +29,13 @@ pub const COLOR_WHITE: Color = Color::srgb(
 );
 
 pub(super) fn tiles() -> impl SceneList {
-    let mut scenes = Vec::with_capacity(chess::ALL_SQUARES.len());
+    let mut scenes = Vec::with_capacity(shakmaty::Square::ALL.len());
 
-    for square in chess::ALL_SQUARES.map(Square::new) {
+    for square in shakmaty::Square::ALL.map(Square::new) {
         let file = square.get_file();
         let rank = square.get_rank();
 
-        let file_rank_sum = rank.to_index() + file.to_index();
+        let file_rank_sum = rank.to_usize() + file.to_usize();
         let color = if file_rank_sum.is_multiple_of(2) { COLOR_BLACK } else { COLOR_WHITE };
 
         let mut labels: Vec<Box<dyn Scene>> = Vec::new();
