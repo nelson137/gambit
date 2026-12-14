@@ -1,8 +1,4 @@
-use std::{
-    collections::{HashMap, hash_map::Entry},
-    error::Error,
-    str::FromStr,
-};
+use std::{collections::HashMap, error::Error, str::FromStr};
 
 use bevy::prelude::*;
 use shakmaty::{
@@ -287,20 +283,7 @@ impl BoardState {
 
         match en_passant_captured_sq {
             Some(captured_sq) => pieces_map.move_en_passant(to_sq, piece, captured_sq),
-            None => match pieces_map.entry(to_sq) {
-                // Capture
-                Entry::Occupied(mut entry) => {
-                    let value = entry.get_mut();
-                    let old_piece = *value;
-                    *value = piece;
-                    Some(old_piece)
-                }
-                // Move
-                Entry::Vacant(entry) => {
-                    entry.insert(piece);
-                    None
-                }
-            },
+            None => pieces_map.mov(to_sq, piece),
         }
     }
 }

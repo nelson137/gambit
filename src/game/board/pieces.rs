@@ -254,6 +254,10 @@ impl PiecesMap {
         self.0.remove(&square)
     }
 
+    pub fn mov(&mut self, to_sq: Square, piece: Entity) -> Option<Entity> {
+        self.0.insert(to_sq, piece)
+    }
+
     pub fn move_en_passant(
         &mut self,
         to_sq: Square,
@@ -262,10 +266,6 @@ impl PiecesMap {
     ) -> Option<Entity> {
         self.0.insert(to_sq, piece);
         self.0.remove(&captured_sq)
-    }
-
-    pub fn entry(&mut self, square: Square) -> Entry<'_, Square, Entity> {
-        self.0.entry(square)
     }
 }
 
