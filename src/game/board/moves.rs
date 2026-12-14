@@ -64,7 +64,7 @@ pub fn move_piece(
     commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, animate));
 
     let is_capture = pieces_map.has(to_sq);
-    let is_en_passant = board_state.move_is_en_passant(color, to_sq);
+    let is_en_passant = board_state.move_is_en_passant(to_sq);
 
     let mut is_castle = false;
     if typ == PieceType::KING {

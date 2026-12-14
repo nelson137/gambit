@@ -258,10 +258,10 @@ impl PiecesMap {
         &mut self,
         to_sq: Square,
         piece: Entity,
-        ep_sq: Square,
+        captured_sq: Square,
     ) -> Option<Entity> {
         self.0.insert(to_sq, piece);
-        self.0.remove(&ep_sq)
+        self.0.remove(&captured_sq)
     }
 
     pub fn entry(&mut self, square: Square) -> Entry<'_, Square, Entity> {
