@@ -134,15 +134,6 @@ impl BoardState {
         square.unwrap_or_else(|| panic!("Failed to find the {color} king on the board")).into()
     }
 
-    /// Return the en passant square, or `None` when the board has none.
-    ///
-    /// The en passant square is the one that a pawn passed over in a double move, which is the
-    /// square that a pawn lands on when it captures en passant. The board only has one while a pawn
-    /// of the side to move stands next to the pawn that made the double move.
-    fn en_passant(&self) -> Option<Square> {
-        self.board.ep_square(EnPassantMode::PseudoLegal).map(Square::new)
-    }
-
     pub fn move_is_valid(&self, source: Square, dest: Square) -> bool {
         // Return whether any of the legal moves is from the source to the destination.
         let legal_moves = self.board.legal_moves();
@@ -268,11 +259,13 @@ impl BoardState {
         self.full_move_count += 1;
     }
 
-    // TODO: docs
-    // `Self::en_passant()` only returns `Some(_)` if the last move was a pawn double move *and*
-    // there is a pawn of the opposite color adjacent to the destination square.
-    pub fn move_is_en_passant(&self, to_sq: Square) -> bool {
-        self.en_passant() == Some(to_sq)
+    /// Return whether the legal move from `from_sq` to `to_sq` is an en passant capture.
+    ///
+    /// Return `false` when the board has no legal move from `from_sq` to `to_sq`. Only a pawn
+    /// captures en passant, so the move of another piece to the en passant square is not one.
+    pub fn move_is_en_passant(&self, from_sq: Square, to_sq: Square) -> bool {
+        let en_passant_moves = self.board.en_passant_moves();
+        en_passant_moves.iter().any(|m| m.from() == Some(from_sq.0) && m.to() == to_sq.0)
     }
 
     #[must_use]
@@ -287,10 +280,10 @@ impl BoardState {
             panic!("Failed to move board state piece: no piece found at source square {from_sq}")
         });
 
-        // The move is an en passant capture when it lands on the en passant square. The pawn that
-        // it captures is one square behind the en passant square, as seen from the given color.
+        // An en passant capture takes the pawn that is one square behind the destination of the
+        // move, as seen from the given color.
         let en_passant_captured_sq =
-            self.en_passant().filter(|&ep_sq| ep_sq == to_sq).and_then(|sq| sq.backward(color));
+            if self.move_is_en_passant(from_sq, to_sq) { to_sq.backward(color) } else { None };
 
         match en_passant_captured_sq {
             Some(captured_sq) => pieces_map.move_en_passant(to_sq, piece, captured_sq),
@@ -470,21 +463,28 @@ mod tests {
     fn move_is_en_passant() {
         let mut board_state = build_board_state("k7/3p4/8/2P5/8/8/8/K7 b - - 0 1");
         board_state.make_board_move(Square::D7, Square::D5, None);
-        assert_eq!(Some(Square::D6), board_state.en_passant());
-        assert!(board_state.move_is_en_passant(Square::D6));
+        assert!(board_state.move_is_en_passant(Square::C5, Square::D6));
     }
 
     #[test]
     fn move_isnt_en_passant() {
         let mut board_state = build_board_state("k7/3p4/8/4N3/8/8/8/K7 b - - 0 1");
         board_state.make_board_move(Square::D7, Square::D5, None);
-        assert!(!board_state.move_is_en_passant(Square::D6));
+        assert!(!board_state.move_is_en_passant(Square::E5, Square::D6));
+    }
+
+    #[test]
+    fn move_isnt_en_passant_when_knight_lands_on_en_passant_square() {
+        let mut board_state = build_board_state("4k3/3p4/8/4P3/4N3/8/8/4K3 b - - 0 1");
+        board_state.make_board_move(Square::D7, Square::D5, None);
+        assert!(board_state.move_is_en_passant(Square::E5, Square::D6));
+        assert!(!board_state.move_is_en_passant(Square::E4, Square::D6));
     }
 
     #[test]
     fn move_isnt_en_passant_when_there_is_no_ep() {
         let board_state = build_board_state("k7/8/8/8/8/5N2/8/K7 w - - 0 1");
-        assert!(!board_state.move_is_en_passant(Square::G1));
+        assert!(!board_state.move_is_en_passant(Square::F3, Square::G1));
     }
 
     #[test]
@@ -506,6 +506,27 @@ mod tests {
         assert_eq!(white_pawn, pieces_map.at(Square::D6));
         assert!(!pieces_map.has(Square::C5));
         assert!(!pieces_map.has(Square::D5));
+    }
+
+    #[test]
+    fn update_piece_captures_nothing_when_knight_lands_on_en_passant_square() {
+        let mut board_state = build_board_state("4k3/3p4/8/4P3/4N3/8/8/4K3 b - - 0 1");
+        board_state.make_board_move(Square::D7, Square::D5, None);
+
+        let mut world = World::new();
+        let white_knight = world.spawn_empty().id();
+        let black_pawn = world.spawn_empty().id();
+        let mut pieces_map = PiecesMap::default();
+        pieces_map.insert(Square::E4, white_knight);
+        pieces_map.insert(Square::D5, black_pawn);
+
+        let captured =
+            board_state.update_piece(&mut pieces_map, PieceColor::WHITE, Square::E4, Square::D6);
+
+        assert_eq!(None, captured);
+        assert_eq!(white_knight, pieces_map.at(Square::D6));
+        assert_eq!(black_pawn, pieces_map.at(Square::D5));
+        assert!(!pieces_map.has(Square::E4));
     }
 
     #[test]
