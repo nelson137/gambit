@@ -16,7 +16,7 @@ pub fn highlight_tile(square: Square) -> impl Scene {
     bsn! {
         Name::new(format!("Highlight Tile ({square})"))
         HighlightTile
-        crate::utils::AutoRegister<HighlightTilesMap, _>::new(square)
+        crate::utils::AutoRegister<HighlightTilesMap, Square>
         square
         BackgroundColor(COLOR_HIGHLIGHT)
         Visibility::Hidden

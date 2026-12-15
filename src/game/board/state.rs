@@ -10,7 +10,7 @@ use shakmaty::{
 
 use crate::{cli::CliArgs, game::LoadGame};
 
-use super::{PieceColor, PieceMeta, PieceType, PiecesMap, Square};
+use super::{PieceColor, PieceMeta, PieceType, Square};
 
 #[derive(Resource)]
 pub struct BoardState {
@@ -263,29 +263,6 @@ impl BoardState {
         let en_passant_moves = self.board.en_passant_moves();
         en_passant_moves.iter().any(|m| m.from() == Some(from_sq.0) && m.to() == to_sq.0)
     }
-
-    #[must_use]
-    pub fn update_piece(
-        &mut self,
-        pieces_map: &mut PiecesMap,
-        color: PieceColor,
-        from_sq: Square,
-        to_sq: Square,
-    ) -> Option<Entity> {
-        let piece = pieces_map.remove(from_sq).unwrap_or_else(|| {
-            panic!("Failed to move board state piece: no piece found at source square {from_sq}")
-        });
-
-        // An en passant capture takes the pawn that is one square behind the destination of the
-        // move, as seen from the given color.
-        let en_passant_captured_sq =
-            if self.move_is_en_passant(from_sq, to_sq) { to_sq.backward(color) } else { None };
-
-        match en_passant_captured_sq {
-            Some(captured_sq) => pieces_map.move_en_passant(to_sq, piece, captured_sq),
-            None => pieces_map.mov(to_sq, piece),
-        }
-    }
 }
 
 #[derive(Resource, Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -433,7 +410,6 @@ impl ChessBoardExtsDebug for shakmaty::Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::EntityRegistry as _;
 
     fn build_board_state(fen: &str) -> BoardState {
         let mut world = World::new();
@@ -468,48 +444,6 @@ mod tests {
     fn move_isnt_en_passant_when_there_is_no_ep() {
         let board_state = build_board_state("k7/8/8/8/8/5N2/8/K7 w - - 0 1");
         assert!(!board_state.move_is_en_passant(Square::F3, Square::G1));
-    }
-
-    #[test]
-    fn update_piece_captures_en_passant() {
-        let mut board_state = build_board_state("k7/3p4/8/2P5/8/8/8/K7 b - - 0 1");
-        board_state.make_board_move(Square::D7, Square::D5, None);
-
-        let mut world = World::new();
-        let white_pawn = world.spawn_empty().id();
-        let black_pawn = world.spawn_empty().id();
-        let mut pieces_map = PiecesMap::default();
-        pieces_map.insert(Square::C5, white_pawn);
-        pieces_map.insert(Square::D5, black_pawn);
-
-        let captured =
-            board_state.update_piece(&mut pieces_map, PieceColor::WHITE, Square::C5, Square::D6);
-
-        assert_eq!(Some(black_pawn), captured);
-        assert_eq!(white_pawn, pieces_map.at(Square::D6));
-        assert!(!pieces_map.has(Square::C5));
-        assert!(!pieces_map.has(Square::D5));
-    }
-
-    #[test]
-    fn update_piece_captures_nothing_when_knight_lands_on_en_passant_square() {
-        let mut board_state = build_board_state("4k3/3p4/8/4P3/4N3/8/8/4K3 b - - 0 1");
-        board_state.make_board_move(Square::D7, Square::D5, None);
-
-        let mut world = World::new();
-        let white_knight = world.spawn_empty().id();
-        let black_pawn = world.spawn_empty().id();
-        let mut pieces_map = PiecesMap::default();
-        pieces_map.insert(Square::E4, white_knight);
-        pieces_map.insert(Square::D5, black_pawn);
-
-        let captured =
-            board_state.update_piece(&mut pieces_map, PieceColor::WHITE, Square::E4, Square::D6);
-
-        assert_eq!(None, captured);
-        assert_eq!(white_knight, pieces_map.at(Square::D6));
-        assert_eq!(black_pawn, pieces_map.at(Square::D5));
-        assert!(!pieces_map.has(Square::E4));
     }
 
     #[test]

@@ -75,102 +75,106 @@ pub trait EntityRegistry<K> {
 
 super::trait_bound_alias!(
     pub RegistryBounds<K>:
-        'static + EntityRegistry<K> + Resource<Mutability = ecs::component::Mutable>
+        EntityRegistry<K> + Resource<Mutability = ecs::component::Mutable>
 );
 
-super::trait_bound_alias!(pub KeyBounds: 'static + Clone + Send + Sync);
+super::trait_bound_alias!(
+    pub KeyBounds: Clone + Component<Mutability = ecs::component::Immutable>
+);
 
-/// Register the entity in the registry `R` under the key that this component holds.
-///
-/// This component is "one-shot": it registers the entity when added to it, then removes itself. The
-/// required `AutoUnregister` stays on the entity so that it is present when the entity despawns.
-#[derive(Component)]
-#[component(on_add)]
-#[require(AutoUnregister<R, K>)]
-pub struct AutoRegister<R: RegistryBounds<K>, K: KeyBounds> {
-    _phantom_registry: std::marker::PhantomData<R>,
-    key: K,
-}
-
-// Implement `Clone`, requiring it only of the type parameters whose values the component owns.
-//
-// This component must implement `Clone` to implement `FromTemplate` for use in a scene, but it
-// never owns an `R` so it does not need `R: Clone` to be cloneable. It does own a `K`, so
-// `K: Clone` is needed.
-//
-// `#[derive(Clone)]` adds a `Clone` bound on every type parameter to the `impl` that it generates,
-// whether or not the `impl` needs it. This is an "imperfect derive", see
-// <https://github.com/rust-lang/rust/issues/26925>.
-impl<R: RegistryBounds<K>, K: KeyBounds> Clone for AutoRegister<R, K> {
-    fn clone(&self) -> Self {
-        Self { _phantom_registry: default(), key: self.key.clone() }
-    }
-}
-
-// Implement `Default`, requiring it only of the type parameters whose values the component owns.
-//
-// This component must implement `Default` to implement `FromTemplate` for use in a scene, but it
-// never owns an `R` so it does not need `R: Default` to construct a value. It does own a `K`, so
-// `K: Default` is needed.
-//
-// `#[derive(Default)]` adds a `Default` bound on every type parameter to the `impl` that it
-// generates, whether or not the `impl` needs it. This is an "imperfect derive", see
-// <https://github.com/rust-lang/rust/issues/26925>.
-impl<R: RegistryBounds<K>, K: KeyBounds + Default> Default for AutoRegister<R, K> {
-    fn default() -> Self {
-        Self { _phantom_registry: default(), key: default() }
-    }
-}
-
-impl<R: RegistryBounds<K>, K: KeyBounds> AutoRegister<R, K> {
-    pub fn new(key: K) -> Self {
-        Self { _phantom_registry: default(), key }
-    }
-}
-
-impl<R: RegistryBounds<K>, K: KeyBounds> AutoRegister<R, K> {
-    /// Register the entity in the registry `R` and remove the component.
-    fn on_add(mut world: ecs::world::DeferredWorld, ctx: ecs::lifecycle::HookContext) {
-        if let Some(auto_reg) = world.get::<Self>(ctx.entity) {
-            let key = auto_reg.key.clone();
-            world.resource_mut::<R>().insert(key, ctx.entity);
-            world.commands().entity(ctx.entity).remove::<Self>();
-        } else {
-            warn!(
-                entity = %ctx.entity,
-                registry = std::any::type_name::<Self>(),
-                "Attempted to register entity without key data"
-            );
-        }
-    }
-}
-
-/// Unregister an entity from the registry `R` when the entity is despawned.
-#[derive(Component)]
-#[component(on_despawn)]
-pub struct AutoUnregister<R: RegistryBounds<K>, K: KeyBounds> {
+/// Keep the registry `R` in sync with the entities that have an `AutoRegister<R, K>` component.
+pub struct AutoRegisterPlugin<R: RegistryBounds<K>, K: KeyBounds> {
     _phantom_registry: std::marker::PhantomData<R>,
     _phantom_key: std::marker::PhantomData<K>,
 }
 
 // Implement `Default` without requiring it of any of the type parameters.
 //
-// This component must implement `Default` to be used as a required component, but it never owns an
-// `R` or `K` so it does not need `R: Default` or `K: Default` to construct a value.
+// This plugin never owns an `R` or `K` so it does not need `R: Default` or `K: Default` to
+// construct the plugin.
 //
 // `#[derive(Default)]` adds a `Default` bound on every type parameter to the `impl` that it
 // generates, whether or not the `impl` needs it. This is an "imperfect derive", see
 // <https://github.com/rust-lang/rust/issues/26925>.
-impl<R: RegistryBounds<K>, K: KeyBounds> Default for AutoUnregister<R, K> {
+impl<R: RegistryBounds<K>, K: KeyBounds> Default for AutoRegisterPlugin<R, K> {
     fn default() -> Self {
         Self { _phantom_registry: default(), _phantom_key: default() }
     }
 }
 
-impl<R: RegistryBounds<K>, K: KeyBounds> AutoUnregister<R, K> {
-    /// Unregister the entity from the registry `R`.
-    fn on_despawn(mut world: ecs::world::DeferredWorld, ctx: ecs::lifecycle::HookContext) {
-        world.resource_mut::<R>().remove(ctx.entity);
+impl<R: RegistryBounds<K>, K: KeyBounds> Plugin for AutoRegisterPlugin<R, K> {
+    fn build(&self, app: &mut App) {
+        // Observers
+        app.add_observer(AutoRegister::<R, K>::register);
+        app.add_observer(AutoRegister::<R, K>::unregister);
+    }
+}
+
+/// Keep the entity registered in the registry `R`, keyed by the entity's `K` component.
+///
+/// While the entity has this component, an insert of a `K` component registers the entity under the
+/// inserted key, and a discard unregisters the entity. The registry therefore follows the key when
+/// another `K` component replaces it, and loses the entity when the `K` component is removed or the
+/// entity despawns.
+///
+/// An entity that gets this component after its `K` component is not registered until a `K`
+/// component is inserted again. `K` is immutable, so that no change of the key can skip the
+/// registry.
+///
+/// This component has no effect unless `AutoRegisterPlugin<R, K>` is added to the app.
+#[derive(Component)]
+pub struct AutoRegister<R: RegistryBounds<K>, K: KeyBounds> {
+    _phantom_registry: std::marker::PhantomData<R>,
+    _phantom_key: std::marker::PhantomData<K>,
+}
+
+// Implement `Clone` without requiring it of any of the type parameters.
+//
+// This component must implement `Clone` to implement `FromTemplate` for use in a scene, but it
+// never owns an `R` or `K` so it does not need `R: Clone` or `K: Clone` to be cloneable.
+//
+// `#[derive(Clone)]` adds a `Clone` bound on every type parameter to the `impl` that it generates,
+// whether or not the `impl` needs it. This is an "imperfect derive", see
+// <https://github.com/rust-lang/rust/issues/26925>.
+impl<R: RegistryBounds<K>, K: KeyBounds> Clone for AutoRegister<R, K> {
+    fn clone(&self) -> Self {
+        default()
+    }
+}
+
+// Implement `Default` without requiring it of any of the type parameters.
+//
+// This component must implement `Default` to implement `FromTemplate` for use in a scene, but it
+// never owns an `R` or `K` so it does not need `R: Default` or `K: Default` to construct the
+// component.
+//
+// `#[derive(Default)]` adds a `Default` bound on every type parameter to the `impl` that it
+// generates, whether or not the `impl` needs it. This is an "imperfect derive", see
+// <https://github.com/rust-lang/rust/issues/26925>.
+impl<R: RegistryBounds<K>, K: KeyBounds> Default for AutoRegister<R, K> {
+    fn default() -> Self {
+        Self { _phantom_registry: default(), _phantom_key: default() }
+    }
+}
+
+impl<R: RegistryBounds<K>, K: KeyBounds> AutoRegister<R, K> {
+    /// Register the entity in the registry `R` under the key that its `K` component holds, when the
+    /// entity has this component. Run when a `K` component is inserted.
+    fn register(insert: On<Insert<K>>, q_key: Query<&K, With<Self>>, mut registry: ResMut<R>) {
+        let Ok(key) = q_key.get(insert.entity) else { return };
+        registry.insert(key.clone(), insert.entity);
+    }
+
+    /// Unregister the entity from the registry `R`, when the entity has this component. Run when a
+    /// `K` component is discarded.
+    fn unregister(
+        discard: On<Discard<K>>,
+        q_auto_reg: Query<(), With<Self>>,
+        mut registry: ResMut<R>,
+    ) {
+        if q_auto_reg.contains(discard.entity) {
+            registry.remove(discard.entity);
+        }
     }
 }
 
@@ -200,74 +204,88 @@ mod tests {
             app.add_plugins(bevy::asset::AssetPlugin::default());
             app.add_plugins(bevy::scene::ScenePlugin);
             app.init_resource::<TestRegistry>();
+            app.add_plugins(AutoRegisterPlugin::<TestRegistry, Square>::default());
             app
-        }
-
-        #[track_caller]
-        fn get_registry_entities(world: &mut World) -> Vec<Entity> {
-            world.resource::<TestRegistry>().0.values().copied().collect()
-        }
-
-        #[test]
-        fn inserts_auto_unregister() {
-            let mut app = build_app();
-            let world = app.world_mut();
-
-            let has_auto_unreg = world
-                .spawn_scene(bsn! {
-                    AutoRegister::<TestRegistry, _>::new(Square::A1)
-                })
-                .unwrap()
-                .contains::<AutoUnregister<TestRegistry, _>>();
-
-            assert!(has_auto_unreg);
         }
 
         #[test]
         fn registers_entity() {
             let mut app = build_app();
             let world = app.world_mut();
+            let square = Square::A1;
 
             let entity = world
                 .spawn_scene(bsn! {
-                    AutoRegister::<TestRegistry, _>::new(Square::A1)
+                    AutoRegister<TestRegistry, Square>
+                    square
                 })
                 .unwrap()
                 .id();
 
-            let actual_entities = get_registry_entities(world);
-            assert_eq!([entity], &*actual_entities);
+            let expected = collections::HashMap::from([(Square::A1, entity)]);
+            assert_eq!(expected, world.resource::<TestRegistry>().0);
         }
 
         #[test]
-        fn removes_self_after_registering() {
+        fn does_not_register_entity_without_auto_register() {
             let mut app = build_app();
             let world = app.world_mut();
 
-            let has_auto_reg = world
-                .spawn_scene(bsn! {
-                    AutoRegister::<TestRegistry, _>::new(Square::A1)
-                })
-                .unwrap()
-                .contains::<AutoRegister<TestRegistry, _>>();
+            world.spawn(Square::A1);
 
-            assert!(!has_auto_reg);
+            assert!(world.resource::<TestRegistry>().0.is_empty());
+        }
+
+        #[test]
+        fn registers_entity_under_inserted_key() {
+            let mut app = build_app();
+            let world = app.world_mut();
+            let square = Square::A1;
+            let mut entity = world
+                .spawn_scene(bsn! {
+                    AutoRegister<TestRegistry, Square>
+                    square
+                })
+                .unwrap();
+
+            let entity = entity.insert(Square::B1).id();
+
+            let expected = collections::HashMap::from([(Square::B1, entity)]);
+            assert_eq!(expected, world.resource::<TestRegistry>().0);
+        }
+
+        #[test]
+        fn unregisters_entity_when_key_is_removed() {
+            let mut app = build_app();
+            let world = app.world_mut();
+            let square = Square::A1;
+            let mut entity = world
+                .spawn_scene(bsn! {
+                    AutoRegister<TestRegistry, Square>
+                    square
+                })
+                .unwrap();
+
+            entity.remove::<Square>();
+
+            assert!(world.resource::<TestRegistry>().0.is_empty());
         }
 
         #[test]
         fn unregisters_entity_on_despawn() {
             let mut app = build_app();
             let world = app.world_mut();
+            let square = Square::A1;
 
             world
                 .spawn_scene(bsn! {
-                    AutoRegister::<TestRegistry, _>::new(Square::A1)
+                    AutoRegister<TestRegistry, Square>
+                    square
                 })
                 .unwrap()
                 .despawn();
 
-            let actual_entities = get_registry_entities(app.world_mut());
-            assert!(actual_entities.is_empty());
+            assert!(world.resource::<TestRegistry>().0.is_empty());
         }
     }
 }

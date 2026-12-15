@@ -57,14 +57,24 @@ pub fn move_piece(
         return;
     }
 
-    // Update piece maps
-    commands.queue(UpdatePieceState::new(color, from_sq, to_sq));
+    let is_capture = pieces_map.has(to_sq);
+    let is_en_passant = board_state.move_is_en_passant(from_sq, to_sq);
+
+    // The move captures the piece on its destination. An en passant capture instead takes the pawn
+    // that is one square behind the destination, as seen from the color that moves.
+    let captured_sq = if is_en_passant { to_sq.backward(color) } else { Some(to_sq) };
+    if let Some(captured) = captured_sq.and_then(|sq| pieces_map.get(sq)) {
+        // A captured piece has no square. Remove its square before the piece that moves gets one,
+        // because the pieces map holds one piece per square.
+        commands.entity(captured).remove::<Square>();
+        commands.trigger(Captured(captured));
+    }
+
+    // Move the piece to its square, which the pieces map follows
+    commands.entity(entity).insert(to_sq);
 
     // Move UI piece
     commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, animate));
-
-    let is_capture = pieces_map.has(to_sq);
-    let is_en_passant = board_state.move_is_en_passant(from_sq, to_sq);
 
     let mut is_castle = false;
     if typ == PieceType::KING {
@@ -78,14 +88,14 @@ pub fn move_piece(
             let from_sq = Square::from_coords(back_rank, File::H);
             let to_sq = Square::from_coords(back_rank, File::F);
             let entity = pieces_map.at(from_sq);
-            commands.queue(UpdatePieceState::new(color, from_sq, to_sq));
+            commands.entity(entity).insert(to_sq);
             commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, true));
             is_castle = true;
         } else if castle_rights.has_queenside() && to_sq == queenside_sq {
             let from_sq = Square::from_coords(back_rank, File::A);
             let to_sq = Square::from_coords(back_rank, File::D);
             let entity = pieces_map.at(from_sq);
-            commands.queue(UpdatePieceState::new(color, from_sq, to_sq));
+            commands.entity(entity).insert(to_sq);
             commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, true));
             is_castle = true;
         }
@@ -121,43 +131,12 @@ impl Command for MoveUiPiece {
         let Self { entity, from_sq, to_sq, animate } = self;
         trace!(to_sq = %to_sq, "Move UI piece");
 
-        if let Some(mut square) = world.entity_mut(entity).get_mut::<Square>() {
-            *square = to_sq;
-        }
-
         if animate {
             AnimatePiece::new(entity, from_sq, to_sq).apply(world);
         } else {
             let to_tile_entity = world.resource::<TilesMap>().at(to_sq);
             world.entity_mut(entity).insert(ChildOf(to_tile_entity));
         }
-    }
-}
-
-struct UpdatePieceState {
-    color: PieceColor,
-    from_sq: Square,
-    to_sq: Square,
-}
-
-impl UpdatePieceState {
-    fn new(color: PieceColor, from_sq: Square, to_sq: Square) -> Self {
-        Self { color, from_sq, to_sq }
-    }
-}
-
-impl Command for UpdatePieceState {
-    type Out = ();
-
-    fn apply(self, world: &mut World) -> Self::Out {
-        let Self { color, from_sq, to_sq } = self;
-        world.resource_scope(|world, mut pieces_map: Mut<PiecesMap>| {
-            let mut board_state = world.resource_mut::<BoardState>();
-            let captured = board_state.update_piece(&mut pieces_map, color, from_sq, to_sq);
-            if let Some(piece) = captured {
-                world.trigger(Captured(piece));
-            }
-        });
     }
 }
 
@@ -241,6 +220,85 @@ mod tests {
         app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap(), 0, 1));
         app.update();
         app
+    }
+
+    #[test]
+    fn move_updates_pieces_map() {
+        let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1");
+        let queen = app.world().resource::<PiecesMap>().at(Square::D1);
+
+        app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+        app.update();
+
+        let pieces_map = app.world().resource::<PiecesMap>();
+        assert_eq!(queen, pieces_map.at(Square::D8));
+        assert!(!pieces_map.has(Square::D1));
+    }
+
+    #[test]
+    fn capture_replaces_captured_piece_in_pieces_map() {
+        let mut app = build_app("3rk3/8/8/8/8/8/8/3QK3 w - - 0 1");
+        let queen = app.world().resource::<PiecesMap>().at(Square::D1);
+        let rook = app.world().resource::<PiecesMap>().at(Square::D8);
+
+        app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+        app.update();
+
+        let pieces_map = app.world().resource::<PiecesMap>();
+        assert_eq!(queen, pieces_map.at(Square::D8));
+        assert!(!pieces_map.has(Square::D1));
+        assert_eq!(Some(&Visibility::Hidden), app.world().entity(rook).get::<Visibility>());
+    }
+
+    #[test]
+    fn en_passant_captures_pawn_behind_destination() {
+        let mut app = build_app("4k3/8/8/3pP3/4N3/8/8/4K3 w - d6 0 2");
+        let white_pawn = app.world().resource::<PiecesMap>().at(Square::E5);
+        let black_pawn = app.world().resource::<PiecesMap>().at(Square::D5);
+
+        app.world_mut().trigger(MovePiece::new(white_pawn, Square::E5, Square::D6, None, false));
+        app.update();
+
+        let pieces_map = app.world().resource::<PiecesMap>();
+        assert_eq!(white_pawn, pieces_map.at(Square::D6));
+        assert!(!pieces_map.has(Square::E5));
+        assert!(!pieces_map.has(Square::D5));
+        assert_eq!(Some(&Visibility::Hidden), app.world().entity(black_pawn).get::<Visibility>());
+    }
+
+    #[test]
+    fn knight_on_en_passant_square_captures_nothing() {
+        let mut app = build_app("4k3/8/8/3pP3/4N3/8/8/4K3 w - d6 0 2");
+        let white_knight = app.world().resource::<PiecesMap>().at(Square::E4);
+        let black_pawn = app.world().resource::<PiecesMap>().at(Square::D5);
+
+        app.world_mut().trigger(MovePiece::new(white_knight, Square::E4, Square::D6, None, false));
+        app.update();
+
+        let pieces_map = app.world().resource::<PiecesMap>();
+        assert_eq!(white_knight, pieces_map.at(Square::D6));
+        assert_eq!(black_pawn, pieces_map.at(Square::D5));
+        assert!(!pieces_map.has(Square::E4));
+        assert_eq!(
+            Some(&Visibility::Inherited),
+            app.world().entity(black_pawn).get::<Visibility>()
+        );
+    }
+
+    #[test]
+    fn castle_updates_pieces_map_for_rook() {
+        let mut app = build_app("4k3/8/8/8/8/8/8/4K2R w K - 0 1");
+        let king = app.world().resource::<PiecesMap>().at(Square::E1);
+        let rook = app.world().resource::<PiecesMap>().at(Square::H1);
+
+        app.world_mut().trigger(MovePiece::new(king, Square::E1, Square::G1, None, false));
+        app.update();
+
+        let pieces_map = app.world().resource::<PiecesMap>();
+        assert_eq!(king, pieces_map.at(Square::G1));
+        assert_eq!(rook, pieces_map.at(Square::F1));
+        assert!(!pieces_map.has(Square::E1));
+        assert!(!pieces_map.has(Square::H1));
     }
 
     #[test]

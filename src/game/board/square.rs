@@ -6,6 +6,7 @@ use shakmaty::{File, Rank};
 use super::PieceColor;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
+#[component(immutable)]
 pub struct Square(pub shakmaty::Square);
 
 impl Default for Square {

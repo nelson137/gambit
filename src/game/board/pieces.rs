@@ -209,7 +209,7 @@ pub(super) fn spawn_pieces_on_load_game(
             ChildOf(tile)
             Name::new(format!("Piece ({} {}) ({square})", info.color, info.typ))
             info
-            crate::utils::AutoRegister<PiecesMap, _>::new(square)
+            crate::utils::AutoRegister<PiecesMap, Square>
             square
             ImageNode { image: { info.asset_path() } }
             Node {
@@ -246,26 +246,12 @@ impl PiecesMap {
         self.0.contains_key(&square)
     }
 
+    pub fn get(&self, square: Square) -> Option<Entity> {
+        self.0.get(&square).copied()
+    }
+
     pub fn at(&self, square: Square) -> Entity {
-        *self.0.get(&square).unwrap_or_else(|| panic!("no piece at {square}"))
-    }
-
-    pub fn remove(&mut self, square: Square) -> Option<Entity> {
-        self.0.remove(&square)
-    }
-
-    pub fn mov(&mut self, to_sq: Square, piece: Entity) -> Option<Entity> {
-        self.0.insert(to_sq, piece)
-    }
-
-    pub fn move_en_passant(
-        &mut self,
-        to_sq: Square,
-        piece: Entity,
-        captured_sq: Square,
-    ) -> Option<Entity> {
-        self.0.insert(to_sq, piece);
-        self.0.remove(&captured_sq)
+        self.get(square).unwrap_or_else(|| panic!("no piece at {square}"))
     }
 }
 

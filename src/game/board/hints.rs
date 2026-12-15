@@ -20,7 +20,7 @@ pub(super) fn move_hint(square: Square) -> impl Scene {
         Name::new(format!("Move Hint ({square})"))
         Hint
         MoveHint
-        crate::utils::AutoRegister<TileMoveHintsMap, _>::new(square)
+        crate::utils::AutoRegister<TileMoveHintsMap, Square>
         square
         Visibility::Hidden
         ZIndex(z::MOVE_HINT)
@@ -48,7 +48,7 @@ pub(super) fn capture_hint(square: Square) -> impl Scene {
         Name::new(format!("Capture Hint ({square})"))
         Hint
         CaptureHint
-        crate::utils::AutoRegister<TileCaptureHintsMap, _>::new(square)
+        crate::utils::AutoRegister<TileCaptureHintsMap, Square>
         square
         Visibility::Hidden
         ZIndex(z::MOVE_HINT)

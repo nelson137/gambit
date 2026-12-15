@@ -1,5 +1,7 @@
 use bevy::{prelude::*, ui::UiSystems};
 
+use crate::utils::AutoRegisterPlugin;
+
 pub use self::{
     captures::*, highlight_tile::*, hints::*, icons::*, moves::*, pieces::*, promoter::*,
     selection::*, square::*, state::*, tile::*, ui::*,
@@ -31,6 +33,12 @@ impl Plugin for BoardPlugin {
         app.init_resource::<PiecesMap>();
         app.init_resource::<GameStatus>();
         app.init_resource::<BoardState>();
+        // Plugins
+        app.add_plugins(AutoRegisterPlugin::<TilesMap, Square>::default());
+        app.add_plugins(AutoRegisterPlugin::<HighlightTilesMap, Square>::default());
+        app.add_plugins(AutoRegisterPlugin::<TileMoveHintsMap, Square>::default());
+        app.add_plugins(AutoRegisterPlugin::<TileCaptureHintsMap, Square>::default());
+        app.add_plugins(AutoRegisterPlugin::<PiecesMap, Square>::default());
         // Observers
         app.add_observer(set_board_on_load_game);
         app.add_observer(spawn_pieces_on_load_game);

@@ -73,7 +73,7 @@ pub(super) fn tiles() -> impl SceneList {
         scenes.push(bsn! {
             Name::new(format!("Tile ({square})"))
             Tile
-            crate::utils::AutoRegister<TilesMap, _>::new(square)
+            crate::utils::AutoRegister<TilesMap, Square>
             square
             RelativeCursorPosition
             Node {
