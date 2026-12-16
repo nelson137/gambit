@@ -160,26 +160,27 @@ impl BoardState {
     // Status
     //------------------------------
 
-    pub fn game_status(&mut self) -> GameStatus {
+    /// Return the way that the game is over, or `None` while it is still going.
+    pub fn game_over(&self) -> Option<GameOverKind> {
         if self.board.is_checkmate() {
-            GameStatus::GameOverCheckmate
+            Some(GameOverKind::Checkmate)
         } else if self.board.is_stalemate() {
-            GameStatus::GameOverStalemate
+            Some(GameOverKind::Draw(DrawReason::Stalemate))
         } else if self.is_game_over_50_moves() {
-            GameStatus::GameOver50Moves
+            Some(GameOverKind::Draw(DrawReason::FiftyMoves))
         } else if self.is_game_over_repetition() {
-            GameStatus::GameOverRepetition
+            Some(GameOverKind::Draw(DrawReason::Repetition))
         } else {
-            GameStatus::Ongoing
+            None
         }
     }
 
-    /// Internal helper. **Only to be used by `Self::game_status`**.
+    /// Internal helper. **Only to be used by `Self::game_over`**.
     fn is_game_over_50_moves(&self) -> bool {
         self.board.halfmoves() >= 100
     }
 
-    /// Internal helper. **Only to be used by `Self::game_status`**.
+    /// Internal helper. **Only to be used by `Self::game_over`**.
     fn is_game_over_repetition(&self) -> bool {
         self.piece_state_counters.values().copied().any(|count| count >= 3)
     }
@@ -247,25 +248,19 @@ impl BoardState {
     }
 }
 
+/// The way that a game is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GameStatus {
-    Ongoing,
-    GameOverCheckmate,
-    GameOverStalemate,
-    GameOver50Moves,
-    GameOverRepetition,
+pub enum GameOverKind {
+    Checkmate,
+    Draw(DrawReason),
 }
 
-impl GameStatus {
-    pub fn is_game_over(self) -> bool {
-        matches!(
-            self,
-            Self::GameOverCheckmate
-                | Self::GameOverStalemate
-                | Self::GameOverRepetition
-                | Self::GameOver50Moves
-        )
-    }
+/// The reason that a game is a draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawReason {
+    Stalemate,
+    FiftyMoves,
+    Repetition,
 }
 
 /// The castle rights of one color.
@@ -463,11 +458,12 @@ mod tests {
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
-            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            assert_eq!(None, board_state.game_over());
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
-            assert_eq!(GameStatus::GameOverRepetition, board_state.game_status());
+            let expected = Some(GameOverKind::Draw(DrawReason::Repetition));
+            assert_eq!(expected, board_state.game_over());
         }
     }
 
@@ -488,7 +484,7 @@ mod tests {
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
-            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            assert_eq!(None, board_state.game_over());
         }
 
         #[test]
@@ -502,16 +498,33 @@ mod tests {
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
-            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            assert_eq!(None, board_state.game_over());
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
-            assert_eq!(GameStatus::GameOverRepetition, board_state.game_status());
+            let expected = Some(GameOverKind::Draw(DrawReason::Repetition));
+            assert_eq!(expected, board_state.game_over());
         }
     }
 
-    mod game_status {
+    mod game_over {
         use super::*;
+
+        #[test]
+        fn is_checkmate_when_side_to_move_is_mated() {
+            // The king protects the queen that gives check.
+            let board_state = build_board_state("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1");
+
+            assert_eq!(Some(GameOverKind::Checkmate), board_state.game_over());
+        }
+
+        #[test]
+        fn is_stalemate_when_side_to_move_has_no_move_and_no_check() {
+            let board_state = build_board_state("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+
+            let expected = Some(GameOverKind::Draw(DrawReason::Stalemate));
+            assert_eq!(expected, board_state.game_over());
+        }
 
         #[test]
         fn is_fifty_move_draw_at_hundred_halfmoves() {
@@ -519,7 +532,8 @@ mod tests {
 
             board_state.make_board_move(Square::D1, Square::D2, None);
 
-            assert_eq!(GameStatus::GameOver50Moves, board_state.game_status());
+            let expected = Some(GameOverKind::Draw(DrawReason::FiftyMoves));
+            assert_eq!(expected, board_state.game_over());
         }
 
         #[test]
@@ -528,7 +542,7 @@ mod tests {
 
             board_state.make_board_move(Square::D1, Square::D8, None);
 
-            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            assert_eq!(None, board_state.game_over());
         }
 
         #[test]
@@ -537,7 +551,7 @@ mod tests {
 
             board_state.make_board_move(Square::E2, Square::E3, None);
 
-            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            assert_eq!(None, board_state.game_over());
         }
     }
 

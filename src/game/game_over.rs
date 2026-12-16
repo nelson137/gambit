@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::{
     LoadGame,
-    board::{GameStatus, ShowCheckmateIcons, ShowDrawIcons},
+    board::{GameOverKind, ShowCheckmateIcons, ShowDrawIcons},
 };
 
 pub struct GameOverPlugin;
@@ -14,20 +14,15 @@ impl Plugin for GameOverPlugin {
 }
 
 #[derive(Event)]
-pub struct GameOver(pub GameStatus);
+pub struct GameOver(pub GameOverKind);
 
 impl GameOver {
     fn handle(game_over: On<Self>, mut commands: Commands) {
         trace!("Game over");
 
         match game_over.0 {
-            GameStatus::GameOverCheckmate => commands.trigger(ShowCheckmateIcons),
-            GameStatus::GameOverStalemate
-            | GameStatus::GameOver50Moves
-            | GameStatus::GameOverRepetition => commands.trigger(ShowDrawIcons),
-            GameStatus::Ongoing => {
-                warn!("Running game over sequence when the game is still ongoing")
-            }
+            GameOverKind::Checkmate => commands.trigger(ShowCheckmateIcons),
+            GameOverKind::Draw(_) => commands.trigger(ShowDrawIcons),
         }
 
         commands.delayed().secs(2.).queue(Self::execute);
@@ -41,6 +36,8 @@ impl GameOver {
 
 #[cfg(test)]
 mod tests {
+    use crate::game::board::DrawReason;
+
     use super::*;
 
     /// The icons that are asked to be shown, in order.
@@ -48,15 +45,15 @@ mod tests {
     struct ShownIcons(Vec<&'static str>);
 
     #[test]
-    fn shows_icons_of_status() {
+    fn shows_icons_of_kind() {
         let cases = [
-            (GameStatus::GameOverCheckmate, "checkmate"),
-            (GameStatus::GameOverStalemate, "draw"),
-            (GameStatus::GameOver50Moves, "draw"),
-            (GameStatus::GameOverRepetition, "draw"),
+            (GameOverKind::Checkmate, "checkmate"),
+            (GameOverKind::Draw(DrawReason::Stalemate), "draw"),
+            (GameOverKind::Draw(DrawReason::FiftyMoves), "draw"),
+            (GameOverKind::Draw(DrawReason::Repetition), "draw"),
         ];
 
-        for (status, expected) in cases {
+        for (kind, expected) in cases {
             let mut app = App::new();
             app.add_plugins(GameOverPlugin);
             // The delayed reset of the game reads the time when it is queued.
@@ -69,10 +66,10 @@ mod tests {
                 shown_icons.0.push("draw");
             });
 
-            app.world_mut().trigger(GameOver(status));
+            app.world_mut().trigger(GameOver(kind));
             app.update();
 
-            assert_eq!(vec![expected], app.world().resource::<ShownIcons>().0, "case: {status:?}");
+            assert_eq!(vec![expected], app.world().resource::<ShownIcons>().0, "case: {kind:?}");
         }
     }
 }
