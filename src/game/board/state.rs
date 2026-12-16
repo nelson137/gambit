@@ -2,8 +2,8 @@ use std::{collections::HashMap, error::Error, str::FromStr};
 
 use bevy::prelude::*;
 use shakmaty::{
-    CastlingMode, CastlingSide, Chess, EnPassantMode, Move, Position as _, PositionError, Setup,
-    fen::Fen, uci::UciMove, zobrist::Zobrist64,
+    CastlingMode, Chess, EnPassantMode, Move, Position as _, PositionError, Setup, fen::Fen,
+    uci::UciMove, zobrist::Zobrist64,
 };
 
 use crate::game::LoadGame;
@@ -98,24 +98,22 @@ impl BoardState {
         self.board.turn().into()
     }
 
-    pub fn my_castle_rights(&self) -> CastleRights {
-        let castles = self.board.castles();
-        let color = self.board.turn();
-        CastleRights::new(
-            castles.has(color, CastlingSide::KingSide),
-            castles.has(color, CastlingSide::QueenSide),
-        )
-    }
-
     pub fn king_square(&self, color: PieceColor) -> Square {
         let square = self.board.board().king_of(color.0);
         square.unwrap_or_else(|| panic!("Failed to find the {color} king on the board")).into()
     }
 
     pub fn move_is_valid(&self, source: Square, dest: Square) -> bool {
-        // Return whether any of the legal moves is from the source to the destination.
-        let legal_moves = self.board.legal_moves();
-        legal_moves.iter().any(|&m| m.from() == Some(source.0) && self.move_dest(m) == dest)
+        self.legal_move(source, dest).is_some()
+    }
+
+    /// Return a legal move from `from_sq` to `to_sq`, or `None` when the board has none.
+    ///
+    /// A pawn has one legal move to the last rank for each piece type that it can promote to.
+    /// Return the first of them.
+    fn legal_move(&self, from_sq: Square, to_sq: Square) -> Option<Move> {
+        let moves = self.board.legal_moves();
+        moves.iter().copied().find(|&m| m.from() == Some(from_sq.0) && self.move_dest(m) == to_sq)
     }
 
     /// Return the square that the moved piece of the given move lands on.
@@ -238,14 +236,41 @@ impl BoardState {
         *self.piece_state_counters.entry(hash).or_default() += 1;
     }
 
-    /// Return whether the legal move from `from_sq` to `to_sq` is an en passant capture.
+    /// Return what the legal move from `from_sq` to `to_sq` does besides taking its piece to
+    /// `to_sq`, or `None` when the board has no legal move from `from_sq` to `to_sq`.
     ///
-    /// Return `false` when the board has no legal move from `from_sq` to `to_sq`. Only a pawn
-    /// captures en passant, so the move of another piece to the en passant square is not one.
-    pub fn move_is_en_passant(&self, from_sq: Square, to_sq: Square) -> bool {
-        let en_passant_moves = self.board.en_passant_moves();
-        en_passant_moves.iter().any(|m| m.from() == Some(from_sq.0) && m.to() == to_sq.0)
+    /// The destination of a castle is the square that the king lands on. A pawn has one legal move
+    /// to the last rank for each piece type that it can promote to, and all of them produce the
+    /// same description.
+    pub fn describe_move(&self, from_sq: Square, to_sq: Square) -> Option<MoveDescription> {
+        let mov = self.legal_move(from_sq, to_sq)?;
+
+        let captured_sq = match mov {
+            Move::EnPassant { from, to } => Some(Square::from_coords(from.rank(), to.file())),
+            _ if mov.is_capture() => Some(mov.to().into()),
+            _ => None,
+        };
+        // `Move::to` is the square of the rook that a castle moves.
+        let castle_rook_move = mov
+            .castling_side()
+            .map(|side| (mov.to().into(), side.rook_to(self.board.turn()).into()));
+
+        Some(MoveDescription { captured_sq, castle_rook_move, is_promotion: mov.is_promotion() })
     }
+}
+
+/// What a legal move does besides taking its piece to the destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoveDescription {
+    /// The square of the piece that the move captures.
+    ///
+    /// The square is the destination of the move, except for an en passant capture. That one takes
+    /// the pawn that is one square behind the destination, as seen from the color that moves.
+    pub captured_sq: Option<Square>,
+    /// The squares that the rook moves from and to when the move is a castle, in that order.
+    pub castle_rook_move: Option<(Square, Square)>,
+    /// Whether the move takes a pawn to the last rank, where the pawn promotes.
+    pub is_promotion: bool,
 }
 
 /// The way that a game is over.
@@ -399,32 +424,150 @@ mod tests {
         BoardState::new(parse_fen(fen).unwrap())
     }
 
-    #[test]
-    fn move_is_en_passant() {
-        let mut board_state = build_board_state("k7/3p4/8/2P5/8/8/8/K7 b - - 0 1");
-        board_state.make_board_move(Square::D7, Square::D5, None);
-        assert!(board_state.move_is_en_passant(Square::C5, Square::D6));
-    }
+    mod describe_move {
+        use super::*;
 
-    #[test]
-    fn move_isnt_en_passant() {
-        let mut board_state = build_board_state("k7/3p4/8/4N3/8/8/8/K7 b - - 0 1");
-        board_state.make_board_move(Square::D7, Square::D5, None);
-        assert!(!board_state.move_is_en_passant(Square::E5, Square::D6));
-    }
+        #[test]
+        fn is_none_when_move_is_not_legal() {
+            let board_state = build_board_state("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1");
+            let cases = [
+                ("no piece on the source", Square::A1, Square::A2),
+                ("destination that the piece cannot reach", Square::E2, Square::E5),
+                ("piece of the side that does not move", Square::E8, Square::E7),
+            ];
 
-    #[test]
-    fn move_isnt_en_passant_when_knight_lands_on_en_passant_square() {
-        let mut board_state = build_board_state("4k3/3p4/8/4P3/4N3/8/8/4K3 b - - 0 1");
-        board_state.make_board_move(Square::D7, Square::D5, None);
-        assert!(board_state.move_is_en_passant(Square::E5, Square::D6));
-        assert!(!board_state.move_is_en_passant(Square::E4, Square::D6));
-    }
+            for (case, from_sq, to_sq) in cases {
+                assert_eq!(None, board_state.describe_move(from_sq, to_sq), "case: {case}");
+            }
+        }
 
-    #[test]
-    fn move_isnt_en_passant_when_there_is_no_ep() {
-        let board_state = build_board_state("k7/8/8/8/8/5N2/8/K7 w - - 0 1");
-        assert!(!board_state.move_is_en_passant(Square::F3, Square::G1));
+        #[test]
+        fn move_to_empty_square_changes_no_other_piece() {
+            let board_state = build_board_state("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1");
+
+            let description = board_state.describe_move(Square::E2, Square::E4);
+
+            assert_eq!(Some(MoveDescription::default()), description);
+        }
+
+        #[test]
+        fn capture_takes_piece_on_destination() {
+            let board_state = build_board_state("3rk3/8/8/8/8/8/8/3QK3 w - - 0 1");
+
+            let description = board_state.describe_move(Square::D1, Square::D8);
+
+            let expected = MoveDescription { captured_sq: Some(Square::D8), ..default() };
+            assert_eq!(Some(expected), description);
+        }
+
+        #[test]
+        fn en_passant_takes_pawn_behind_destination() {
+            let cases = [
+                ("white", "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", Square::E5, Square::D6, Square::D5),
+                ("black", "4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1", Square::D4, Square::E3, Square::E4),
+            ];
+
+            for (case, fen, from_sq, to_sq, expected_sq) in cases {
+                let board_state = build_board_state(fen);
+
+                let description = board_state.describe_move(from_sq, to_sq);
+
+                let expected = MoveDescription { captured_sq: Some(expected_sq), ..default() };
+                assert_eq!(Some(expected), description, "case: {case}");
+            }
+        }
+
+        #[test]
+        fn en_passant_square_after_double_push_is_captured_en_passant() {
+            let mut board_state = build_board_state("k7/3p4/8/2P5/8/8/8/K7 b - - 0 1");
+            board_state.make_board_move(Square::D7, Square::D5, None);
+
+            let description = board_state.describe_move(Square::C5, Square::D6);
+
+            let expected = MoveDescription { captured_sq: Some(Square::D5), ..default() };
+            assert_eq!(Some(expected), description);
+        }
+
+        #[test]
+        fn piece_that_lands_on_en_passant_square_captures_nothing() {
+            // The knight on `e4` and the pawn on `e5` can both move to the en passant square.
+            let board_state = build_board_state("4k3/8/8/3pP3/4N3/8/8/4K3 w - d6 0 2");
+
+            let description = board_state.describe_move(Square::E4, Square::D6);
+
+            assert_eq!(Some(MoveDescription::default()), description);
+        }
+
+        #[test]
+        fn castle_moves_rook() {
+            const WHITE: &str = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+            const BLACK: &str = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1";
+            let cases = [
+                ("white kingside", WHITE, Square::E1, Square::G1, (Square::H1, Square::F1)),
+                ("white queenside", WHITE, Square::E1, Square::C1, (Square::A1, Square::D1)),
+                ("black kingside", BLACK, Square::E8, Square::G8, (Square::H8, Square::F8)),
+                ("black queenside", BLACK, Square::E8, Square::C8, (Square::A8, Square::D8)),
+            ];
+
+            for (case, fen, from_sq, to_sq, expected_rook_move) in cases {
+                let board_state = build_board_state(fen);
+
+                let description = board_state.describe_move(from_sq, to_sq);
+
+                let expected =
+                    MoveDescription { castle_rook_move: Some(expected_rook_move), ..default() };
+                assert_eq!(Some(expected), description, "case: {case}");
+            }
+        }
+
+        #[test]
+        fn king_step_moves_no_rook() {
+            // The king has both castle rights, and steps one square toward each rook.
+            let board_state = build_board_state("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1");
+
+            for to_sq in [Square::F1, Square::D1] {
+                let description = board_state.describe_move(Square::E1, to_sq);
+
+                assert_eq!(Some(MoveDescription::default()), description, "to: {to_sq}");
+            }
+        }
+
+        #[test]
+        fn pawn_move_to_last_rank_is_promotion() {
+            let cases = [
+                ("white push", "8/P7/8/8/8/8/8/k6K w - - 0 1", Square::A7, Square::A8, None),
+                (
+                    "white capture",
+                    "1r6/P7/8/8/8/8/8/k6K w - - 0 1",
+                    Square::A7,
+                    Square::B8,
+                    Some(Square::B8),
+                ),
+                ("black push", "K6k/8/8/8/8/8/p7/8 b - - 0 1", Square::A2, Square::A1, None),
+            ];
+
+            for (case, fen, from_sq, to_sq, expected_captured_sq) in cases {
+                let board_state = build_board_state(fen);
+
+                let description = board_state.describe_move(from_sq, to_sq);
+
+                let expected = MoveDescription {
+                    captured_sq: expected_captured_sq,
+                    is_promotion: true,
+                    ..default()
+                };
+                assert_eq!(Some(expected), description, "case: {case}");
+            }
+        }
+
+        #[test]
+        fn piece_move_along_last_rank_is_not_promotion() {
+            let board_state = build_board_state("Q7/8/8/8/8/8/1k6/7K w - - 0 1");
+
+            let description = board_state.describe_move(Square::A8, Square::B8);
+
+            assert_eq!(Some(MoveDescription::default()), description);
+        }
     }
 
     #[test]

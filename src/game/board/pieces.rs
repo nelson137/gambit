@@ -5,7 +5,7 @@ use std::{
 };
 
 use bevy::{picking::cursor::EntityCursor, prelude::*, window::SystemCursorIcon};
-use shakmaty::{Rank, Role};
+use shakmaty::Role;
 
 use crate::{
     assets::embedded_asset_path,
@@ -106,14 +106,6 @@ impl fmt::Display for PieceColor {
 impl PieceColor {
     pub const BLACK: Self = Self(shakmaty::Color::Black);
     pub const WHITE: Self = Self(shakmaty::Color::White);
-
-    pub fn to_my_backrank(self) -> Rank {
-        self.0.backrank()
-    }
-
-    pub fn to_their_backrank(self) -> Rank {
-        (!self.0).backrank()
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

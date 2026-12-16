@@ -72,10 +72,6 @@ impl Square {
     pub fn forward(self, color: PieceColor) -> Option<Self> {
         self.0.offset(color.0.fold_wb(8, -8)).map(Self)
     }
-
-    pub fn backward(self, color: PieceColor) -> Option<Self> {
-        self.0.offset(color.0.fold_wb(-8, 8)).map(Self)
-    }
 }
 
 impl From<shakmaty::Square> for Square {

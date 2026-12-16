@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use shakmaty::File;
 
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
@@ -47,23 +46,21 @@ pub fn move_piece(
     // The move ends the drag of the piece, also when it only starts a promotion
     commands.entity(entity).remove::<Dragging>();
 
+    let description = board_state.describe_move(from_sq, to_sq).unwrap_or_else(|| {
+        panic!("Failed to move piece from {from_sq} to {to_sq}: the move is not legal")
+    });
+
     if let Some(promo_typ) = promotion {
         // Update the piece type and texture
         meta.typ = promo_typ;
         image.image = asset_server.load(meta.asset_path());
-    } else if typ == PieceType::PAWN && to_sq.get_rank() == color.to_their_backrank() {
+    } else if description.is_promotion {
         // Start promotion
         commands.entity(entity).insert(PromotingPiece::new(from_sq, to_sq));
         return;
     }
 
-    let is_capture = pieces_map.has(to_sq);
-    let is_en_passant = board_state.move_is_en_passant(from_sq, to_sq);
-
-    // The move captures the piece on its destination. An en passant capture instead takes the pawn
-    // that is one square behind the destination, as seen from the color that moves.
-    let captured_sq = if is_en_passant { to_sq.backward(color) } else { Some(to_sq) };
-    if let Some(captured) = captured_sq.and_then(|sq| pieces_map.get(sq)) {
+    if let Some(captured) = description.captured_sq.and_then(|sq| pieces_map.get(sq)) {
         // A captured piece has no square. Remove its square before the piece that moves gets one,
         // because the pieces map holds one piece per square.
         commands.entity(captured).remove::<Square>();
@@ -76,37 +73,19 @@ pub fn move_piece(
     // Move UI piece
     commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, animate));
 
-    let mut is_castle = false;
-    if typ == PieceType::KING {
-        let castle_rights = board_state.my_castle_rights();
-        let back_rank = color.to_my_backrank();
-        let kingside_sq = Square::from_coords(back_rank, File::G);
-        let queenside_sq = Square::from_coords(back_rank, File::C);
-
-        // Move UI rook
-        if castle_rights.has_kingside() && to_sq == kingside_sq {
-            let from_sq = Square::from_coords(back_rank, File::H);
-            let to_sq = Square::from_coords(back_rank, File::F);
-            let entity = pieces_map.at(from_sq);
-            commands.entity(entity).insert(to_sq);
-            commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, true));
-            is_castle = true;
-        } else if castle_rights.has_queenside() && to_sq == queenside_sq {
-            let from_sq = Square::from_coords(back_rank, File::A);
-            let to_sq = Square::from_coords(back_rank, File::D);
-            let entity = pieces_map.at(from_sq);
-            commands.entity(entity).insert(to_sq);
-            commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, true));
-            is_castle = true;
-        }
+    // A castle also moves its rook
+    if let Some((rook_from_sq, rook_to_sq)) = description.castle_rook_move {
+        let rook = pieces_map.at(rook_from_sq);
+        commands.entity(rook).insert(rook_to_sq);
+        commands.queue(MoveUiPiece::new(rook, rook_from_sq, rook_to_sq, true));
     }
 
     commands.queue(UpdateBoardState::new(from_sq, to_sq, promotion));
 
     commands.trigger(MovePieceCompleted {
         is_promotion: promotion.is_some(),
-        is_capture: is_capture || is_en_passant,
-        is_castle,
+        is_capture: description.captured_sq.is_some(),
+        is_castle: description.castle_rook_move.is_some(),
         color,
     });
 }
