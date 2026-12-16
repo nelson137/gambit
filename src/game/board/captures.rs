@@ -303,7 +303,7 @@ mod tests {
             app.add_plugins(TestMenuStateInGamePlugin);
             app.add_plugins(GameUiPlugin);
             app.update();
-            app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap(), 0, 1));
+            app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap()));
             app.update();
             app
         }

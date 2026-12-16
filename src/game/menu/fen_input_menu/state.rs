@@ -1,4 +1,8 @@
-use std::{fmt, num::ParseIntError, str::FromStr};
+use std::{
+    fmt,
+    num::{NonZeroU32, ParseIntError},
+    str::FromStr,
+};
 
 use bevy::prelude::*;
 use shakmaty::{Bitboard, Chess, File, PositionError, Rank, Setup, fen::Fen};
@@ -173,9 +177,16 @@ impl FenInputMenuState {
         )
     }
 
-    /// Return the state's position as a board, or an error if it cannot become one.
+    /// Return the state's position as a board that holds the state's move counts, or an error if
+    /// the position cannot become one.
+    ///
+    /// A board has no fullmove count of zero, so the board holds a fullmove count of one when the
+    /// state's is zero.
     pub(super) fn try_board(&self) -> Result<Chess, Box<PositionError<Chess>>> {
-        board::board_from_setup(self.setup.clone())
+        let mut setup = self.setup.clone();
+        setup.halfmoves = self.halfmove_clock.into();
+        setup.fullmoves = NonZeroU32::new(self.fullmove_count.into()).unwrap_or(NonZeroU32::MIN);
+        board::board_from_setup(setup)
     }
 }
 
@@ -811,6 +822,44 @@ mod tests {
                 assert_eq!(expected_fullmove, state.fullmove_count(), "FEN: {fen:?}");
                 assert_eq!(expected_fen, state.fen(), "FEN: {fen:?}");
             }
+        }
+    }
+
+    mod try_board {
+        use shakmaty::Position as _;
+
+        use super::*;
+
+        #[test]
+        fn board_holds_move_counts_of_state() {
+            let state = state_with(NON_DEFAULT_FEN);
+
+            let board = state.try_board().unwrap();
+
+            assert_eq!(5, board.halfmoves());
+            assert_eq!(10, board.fullmoves().get());
+        }
+
+        #[test]
+        fn board_holds_capped_move_counts() {
+            // Both move counts exceed their max.
+            let state = state_with("r3k2r/8/8/8/4P3/8/8/R3K2R b Kq - 300 70000");
+
+            let board = state.try_board().unwrap();
+
+            assert_eq!(MAX_HALFMOVE_CLOCK as u32, board.halfmoves());
+            assert_eq!(MAX_FULLMOVE_COUNT as u32, board.fullmoves().get());
+        }
+
+        #[test]
+        fn board_holds_fullmove_count_of_one_when_state_has_zero() {
+            let mut state = state_with(NON_DEFAULT_FEN);
+            state.set_fullmove_count(Some(0));
+            assert_eq!(0, state.fullmove_count());
+
+            let board = state.try_board().unwrap();
+
+            assert_eq!(1, board.fullmoves().get());
         }
     }
 

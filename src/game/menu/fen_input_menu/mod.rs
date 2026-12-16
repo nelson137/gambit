@@ -227,8 +227,7 @@ impl FenInputMenuControls<'_, '_> {
             return;
         }
         let Ok(board) = state.try_board() else { return };
-        let game = LoadGame::in_game(board, state.halfmove_clock(), state.fullmove_count());
-        self.commands.trigger(game);
+        self.commands.trigger(LoadGame::in_game(board));
     }
 }
 

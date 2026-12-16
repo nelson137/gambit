@@ -48,43 +48,36 @@ impl Plugin for GameLogicPlugin {
 
 fn load_game_on_startup(world: &mut World) {
     let cli_args = world.resource::<CliArgs>();
-    let (data, menu_state) = match cli_args.fen.clone() {
-        None => ((default(), 0, 1), MenuState::Main),
-        Some(data) => (data, MenuState::Game),
+    let (board, menu_state) = match cli_args.fen.clone() {
+        None => (default(), MenuState::Main),
+        Some(board) => (board, MenuState::Game),
     };
 
-    world.trigger(LoadGame::new(data.0, data.1, data.2, menu_state));
+    world.trigger(LoadGame::new(board, menu_state));
 }
 
 #[derive(Event)]
 pub struct LoadGame {
     pub board: Chess,
     pub menu_state: MenuState,
-    pub half_move_clock: u8,
-    pub full_move_count: u16,
 }
 
 impl LoadGame {
-    pub fn new(
-        board: Chess,
-        half_move_clock: u8,
-        full_move_count: u16,
-        menu_state: MenuState,
-    ) -> Self {
-        Self { board, half_move_clock, full_move_count, menu_state }
+    pub fn new(board: Chess, menu_state: MenuState) -> Self {
+        Self { board, menu_state }
     }
 
-    pub fn in_game(board: Chess, half_move_clock: u8, full_move_count: u16) -> Self {
-        Self::new(board, half_move_clock, full_move_count, MenuState::Game)
+    pub fn in_game(board: Chess) -> Self {
+        Self::new(board, MenuState::Game)
     }
 
     #[cfg(test)]
     pub fn in_game_default() -> Self {
-        Self::in_game(Chess::default(), 0, 0)
+        Self::in_game(Chess::default())
     }
 
     pub fn in_menu() -> Self {
-        Self::new(default(), 0, 1, MenuState::Main)
+        Self::new(default(), MenuState::Main)
     }
 }
 

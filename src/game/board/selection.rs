@@ -621,7 +621,7 @@ mod tests {
         let mut app = build_app();
         // The white pawn on `d4` can move to `d5` and capture on `e5`
         let board = parse_board("4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1").unwrap();
-        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(board));
         app.update();
 
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
@@ -748,7 +748,7 @@ mod tests {
         // The white pawn on `d4` can move to `d5` and capture on `e5`, and the white pawn on `g4`
         // can move to `g5` and capture on `h5`
         let board = parse_board("4k3/8/8/4p2p/3P2P1/8/8/4K3 w - - 0 1").unwrap();
-        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(board));
         app.update();
         // Select `d4`
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
@@ -776,7 +776,7 @@ mod tests {
         let mut app = build_app();
         // The white pawn on `d4` can move to `d5` and capture on `e5`
         let board = parse_board("4k3/8/8/4p3/3P4/8/8/4K3 w - - 0 1").unwrap();
-        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(board));
         app.update();
         // Select `d4`
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D4));
@@ -923,7 +923,7 @@ mod tests {
 
         let mut app = build_app();
         let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
-        app.world_mut().trigger(LoadGame::in_game(board, 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(board));
         app.update();
 
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));

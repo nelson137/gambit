@@ -3,9 +3,7 @@ use std::{collections::HashMap, error::Error, str::FromStr};
 use bevy::prelude::*;
 use shakmaty::{
     CastlingMode, CastlingSide, Chess, EnPassantMode, Move, Position as _, PositionError, Setup,
-    fen::{Fen, ParseFenError},
-    uci::UciMove,
-    zobrist::Zobrist64,
+    fen::Fen, uci::UciMove, zobrist::Zobrist64,
 };
 
 use crate::{cli::CliArgs, game::LoadGame};
@@ -15,46 +13,40 @@ use super::{PieceColor, PieceMeta, PieceType, Square};
 #[derive(Resource)]
 pub struct BoardState {
     board: Chess,
-    half_move_clock: u8,
-    full_move_count: u16,
     piece_state_counters: HashMap<u64, u8>,
 }
 
 impl FromWorld for BoardState {
     fn from_world(world: &mut World) -> Self {
         let fen = world.get_resource::<CliArgs>().and_then(|cli| cli.fen.clone());
-        let (board, half_move_clock, full_move_count) = fen.unwrap_or((Chess::default(), 0, 1));
+        let board = fen.unwrap_or_default();
 
         let mut piece_state_counters = HashMap::with_capacity(300);
         let hash = board.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0;
         *piece_state_counters.entry(hash).or_default() = 1;
 
-        Self { board, half_move_clock, full_move_count, piece_state_counters }
+        Self { board, piece_state_counters }
     }
 }
 
-pub fn parse_fen(fen: &str) -> Result<(Chess, u8, u16), Box<dyn Error>> {
+/// Parse the given FEN as a board, or return an error when the FEN does not parse or its position
+/// cannot become a board.
+///
+/// Ignore surrounding whitespace, and take `default` as the FEN of the starting position.
+pub fn parse_fen(fen: &str) -> Result<Chess, Box<dyn Error>> {
     let fen = fen.trim();
 
     if fen == "default" {
-        return Ok((Chess::default(), 0, 1));
+        return Ok(Chess::default());
     }
 
-    let board = parse_board(fen)?;
-
-    let mut fen_iter = fen.split(' ').skip(4);
-    match (fen_iter.next(), fen_iter.next()) {
-        (Some(half_move_raw), Some(full_move_raw)) => Ok((
-            board,
-            half_move_raw.parse().map_err(|_| ParseFenError::InvalidHalfmoveClock)?,
-            full_move_raw.parse().map_err(|_| ParseFenError::InvalidFullmoves)?,
-        )),
-        _ => Err(ParseFenError::InvalidFen.into()),
-    }
+    parse_board(fen)
 }
 
 /// Parse the position of the given FEN as a board, or return an error when the FEN does not parse
 /// or its position cannot become a board.
+///
+/// The board holds the move counts of the FEN. A move count that is missing is defaulted.
 pub fn parse_board(fen: &str) -> Result<Chess, Box<dyn Error>> {
     Ok(board_from_setup(Fen::from_str(fen)?.into_setup())?)
 }
@@ -82,7 +74,7 @@ pub fn board_from_setup(setup: Setup) -> Result<Chess, Box<PositionError<Chess>>
 }
 
 pub(super) fn set_board_on_load_game(load_game: On<LoadGame>, mut board_state: ResMut<BoardState>) {
-    board_state.set_board(&load_game.board, load_game.half_move_clock, load_game.full_move_count);
+    board_state.set_board(&load_game.board);
 }
 
 //==================================================
@@ -96,10 +88,7 @@ impl BoardState {
 
     #[cfg(feature = "stockfish-player")]
     pub fn fen(&self) -> String {
-        let position = shakmaty::fen::Epd::from_position(&self.board, EnPassantMode::Legal);
-        let half_move = self.half_move_clock;
-        let full_move = self.full_move_count;
-        format!("{position} {half_move} {full_move}")
+        Fen::from_position(&self.board, EnPassantMode::Legal).to_string()
     }
 
     pub fn side_to_move(&self) -> PieceColor {
@@ -145,15 +134,14 @@ impl BoardState {
         &self.board
     }
 
-    /// Set the board and the move counts to those given, and restart the repetition counts.
+    /// Set the board to the given one, which holds its own move counts, and restart the repetition
+    /// counts.
     ///
     /// The repetition counts belong to one game, so the positions of the earlier game no longer
     /// count toward a three-fold repetition. The given board is the first occurrence of its
     /// position in the new game.
-    pub fn set_board(&mut self, board: &Chess, half_move_clock: u8, full_move_count: u16) {
+    pub fn set_board(&mut self, board: &Chess) {
         self.board.clone_from(board);
-        self.half_move_clock = half_move_clock;
-        self.full_move_count = full_move_count;
 
         self.piece_state_counters.clear();
         self.count_position();
@@ -185,7 +173,7 @@ impl BoardState {
 
     /// Internal helper. **Only to be used by `Self::game_status`**.
     fn is_game_over_50_moves(&self) -> bool {
-        self.half_move_clock >= 100
+        self.board.halfmoves() >= 100
     }
 
     /// Internal helper. **Only to be used by `Self::game_status`**.
@@ -244,18 +232,6 @@ impl BoardState {
     fn count_position(&mut self) {
         let hash = self.board.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0;
         *self.piece_state_counters.entry(hash).or_default() += 1;
-    }
-
-    pub fn inc_half_move_clock(&mut self) {
-        self.half_move_clock += 1;
-    }
-
-    pub fn reset_half_move_clock(&mut self) {
-        self.half_move_clock = 0;
-    }
-
-    pub fn inc_full_move_count(&mut self) {
-        self.full_move_count += 1;
     }
 
     /// Return whether the legal move from `from_sq` to `to_sq` is an en passant capture.
@@ -488,7 +464,7 @@ mod tests {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
 
-            board_state.set_board(&Chess::default(), 0, 1);
+            board_state.set_board(&Chess::default());
 
             // The round trip is the second occurrence of the starting position in the new game. It
             // would be the third if the two of the earlier game still counted.
@@ -504,7 +480,7 @@ mod tests {
             // starting position.
             let mut board_state = build_board_state("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
 
-            board_state.set_board(&Chess::default(), 0, 1);
+            board_state.set_board(&Chess::default());
 
             for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
                 board_state.make_board_move(from_sq, to_sq, None);
@@ -514,6 +490,37 @@ mod tests {
                 board_state.make_board_move(from_sq, to_sq, None);
             }
             assert_eq!(GameStatus::GameOverRepetition, board_state.game_status());
+        }
+    }
+
+    mod game_status {
+        use super::*;
+
+        #[test]
+        fn is_fifty_move_draw_at_hundred_halfmoves() {
+            let mut board_state = build_board_state("4k3/8/8/8/8/8/8/3QK3 w - - 99 50");
+
+            board_state.make_board_move(Square::D1, Square::D2, None);
+
+            assert_eq!(GameStatus::GameOver50Moves, board_state.game_status());
+        }
+
+        #[test]
+        fn capture_restarts_halfmove_clock() {
+            let mut board_state = build_board_state("3rk3/8/8/8/8/8/8/3QK3 w - - 99 50");
+
+            board_state.make_board_move(Square::D1, Square::D8, None);
+
+            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+        }
+
+        #[test]
+        fn pawn_move_restarts_halfmove_clock() {
+            let mut board_state = build_board_state("4k3/8/8/8/8/8/4P3/4K3 w - - 99 50");
+
+            board_state.make_board_move(Square::E2, Square::E3, None);
+
+            assert_eq!(GameStatus::Ongoing, board_state.game_status());
         }
     }
 

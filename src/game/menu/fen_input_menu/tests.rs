@@ -11,7 +11,7 @@ use bevy::{
     ui_widgets::{Activate, ListBox, ValueChange},
     window::PrimaryWindow,
 };
-use shakmaty::Chess;
+use shakmaty::{Chess, Position as _};
 
 use crate::game::board::parse_board;
 
@@ -159,9 +159,10 @@ impl PartialEq<FenBuilder> for &str {
 
 /// The games that the menu asks to load.
 ///
-/// Each entry holds the board, the halfmove clock, and the fullmove count of one `LoadGame`.
+/// Each entry holds the board of one `LoadGame`, then the halfmove clock and the fullmove count of
+/// that board. The equality of boards ignores the move counts.
 #[derive(Resource, Default)]
-struct LoadedGames(Vec<(Chess, u8, u16)>);
+struct LoadedGames(Vec<(Chess, u32, u32)>);
 
 /// An app that runs the FEN input menu, with helpers that drive it the way a user does.
 struct TestBed {
@@ -206,7 +207,8 @@ impl TestBed {
 
         app.init_resource::<LoadedGames>();
         app.add_observer(|load: On<LoadGame>, mut loaded_games: ResMut<LoadedGames>| {
-            let game = (load.board.clone(), load.half_move_clock, load.full_move_count);
+            let board = &load.board;
+            let game = (board.clone(), board.halfmoves(), board.fullmoves().get());
             loaded_games.0.push(game);
         });
 
@@ -646,7 +648,7 @@ impl TestBed {
         self.update(1);
     }
 
-    fn get_loaded_games(&self) -> &[(Chess, u8, u16)] {
+    fn get_loaded_games(&self) -> &[(Chess, u32, u32)] {
         &self.app.world().resource::<LoadedGames>().0
     }
 }
@@ -1541,7 +1543,7 @@ mod fen_input_enter_key {
         test_bed.type_fen_input_value(typed);
         test_bed.press_enter();
 
-        assert_eq!([(expected_board, u8::MAX, 4)], test_bed.get_loaded_games());
+        assert_eq!([(expected_board, u8::MAX.into(), 4)], test_bed.get_loaded_games());
     }
 
     #[test]
@@ -2636,7 +2638,7 @@ mod load_button {
         test_bed.type_fen_input_value(typed);
         test_bed.activate_load_button();
 
-        assert_eq!([(expected_board, u8::MAX, 4)], test_bed.get_loaded_games());
+        assert_eq!([(expected_board, u8::MAX.into(), 4)], test_bed.get_loaded_games());
     }
 
     #[test]

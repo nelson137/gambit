@@ -101,7 +101,7 @@ pub fn move_piece(
         }
     }
 
-    commands.queue(UpdateBoardState::new(from_sq, to_sq, color, typ, promotion, is_capture));
+    commands.queue(UpdateBoardState::new(from_sq, to_sq, promotion));
 
     commands.trigger(MovePieceCompleted {
         is_promotion: promotion.is_some(),
@@ -143,22 +143,12 @@ impl Command for MoveUiPiece {
 struct UpdateBoardState {
     from_sq: Square,
     to_sq: Square,
-    color: PieceColor,
-    typ: PieceType,
     promotion: Option<PieceType>,
-    is_capture: bool,
 }
 
 impl UpdateBoardState {
-    fn new(
-        from_sq: Square,
-        to_sq: Square,
-        color: PieceColor,
-        typ: PieceType,
-        promotion: Option<PieceType>,
-        is_capture: bool,
-    ) -> Self {
-        Self { from_sq, to_sq, color, typ, promotion, is_capture }
+    fn new(from_sq: Square, to_sq: Square, promotion: Option<PieceType>) -> Self {
+        Self { from_sq, to_sq, promotion }
     }
 }
 
@@ -166,21 +156,11 @@ impl Command for UpdateBoardState {
     type Out = ();
 
     fn apply(self, world: &mut World) -> Self::Out {
-        let Self { from_sq, to_sq, color, typ, promotion, is_capture } = self;
+        let Self { from_sq, to_sq, promotion } = self;
         let mut board_state = world.resource_mut::<BoardState>();
 
-        // Update `shakmaty::Chess`
+        // Update `shakmaty::Chess`, which advances its own move counts
         board_state.make_board_move(from_sq, to_sq, promotion);
-
-        if typ == PieceType::PAWN || is_capture {
-            board_state.reset_half_move_clock();
-        } else {
-            board_state.inc_half_move_clock();
-        }
-
-        if color == PieceColor::BLACK {
-            board_state.inc_full_move_count();
-        }
 
         let game_status = board_state.game_status();
         *world.resource_mut::<GameStatus>() = game_status;
@@ -217,7 +197,7 @@ mod tests {
         app.add_plugins(TestMenuStateInGamePlugin);
         app.add_plugins(GameUiPlugin);
         app.update();
-        app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap(), 0, 1));
+        app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap()));
         app.update();
         app
     }
