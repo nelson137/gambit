@@ -6,7 +6,7 @@ use shakmaty::{
     fen::Fen, uci::UciMove, zobrist::Zobrist64,
 };
 
-use crate::{cli::CliArgs, game::LoadGame};
+use crate::game::LoadGame;
 
 use super::{PieceColor, PieceMeta, PieceType, Square};
 
@@ -16,16 +16,19 @@ pub struct BoardState {
     piece_state_counters: HashMap<u64, u8>,
 }
 
-impl FromWorld for BoardState {
-    fn from_world(world: &mut World) -> Self {
-        let fen = world.get_resource::<CliArgs>().and_then(|cli| cli.fen.clone());
-        let board = fen.unwrap_or_default();
+impl Default for BoardState {
+    fn default() -> Self {
+        Self::new(Chess::default())
+    }
+}
 
-        let mut piece_state_counters = HashMap::with_capacity(300);
-        let hash = board.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0;
-        *piece_state_counters.entry(hash).or_default() = 1;
-
-        Self { board, piece_state_counters }
+impl BoardState {
+    /// Return the state of a game that starts from the given board, which is the first occurrence
+    /// of its position in the game.
+    pub fn new(board: Chess) -> Self {
+        let mut board_state = Self { board, piece_state_counters: HashMap::with_capacity(300) };
+        board_state.count_position();
+        board_state
     }
 }
 
@@ -390,11 +393,16 @@ impl ChessBoardExtsDebug for shakmaty::Board {
 mod tests {
     use super::*;
 
+    /// Knight moves that return both players to the position that they start from.
+    const KNIGHT_ROUND_TRIP: [(Square, Square); 4] = [
+        (Square::G1, Square::F3),
+        (Square::G8, Square::F6),
+        (Square::F3, Square::G1),
+        (Square::F6, Square::G8),
+    ];
+
     fn build_board_state(fen: &str) -> BoardState {
-        let mut world = World::new();
-        world.insert_resource(CliArgs { fen: Some(parse_fen(fen).unwrap()) });
-        world.init_resource::<BoardState>();
-        world.remove_resource().unwrap()
+        BoardState::new(parse_fen(fen).unwrap())
     }
 
     #[test]
@@ -446,16 +454,26 @@ mod tests {
         }
     }
 
-    mod set_board {
+    mod new {
         use super::*;
 
-        /// Knight moves that return both players to the position that they start from.
-        const KNIGHT_ROUND_TRIP: [(Square, Square); 4] = [
-            (Square::G1, Square::F3),
-            (Square::G8, Square::F6),
-            (Square::F3, Square::G1),
-            (Square::F6, Square::G8),
-        ];
+        #[test]
+        fn counts_given_board_as_first_occurrence() {
+            let mut board_state = BoardState::new(Chess::default());
+
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+            assert_eq!(GameStatus::GameOverRepetition, board_state.game_status());
+        }
+    }
+
+    mod set_board {
+        use super::*;
 
         #[test]
         fn restarts_repetition_counts() {
