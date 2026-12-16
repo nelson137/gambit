@@ -31,7 +31,6 @@ impl Plugin for BoardPlugin {
         app.init_resource::<TileMoveHintsMap>();
         app.init_resource::<TileCaptureHintsMap>();
         app.init_resource::<PiecesMap>();
-        app.init_resource::<GameStatus>();
         app.init_resource::<BoardState>();
         // Plugins
         app.add_plugins(AutoRegisterPlugin::<TilesMap, Square>::default());

@@ -247,9 +247,8 @@ impl BoardState {
     }
 }
 
-#[derive(Resource, Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameStatus {
-    #[default]
     Ongoing,
     GameOverCheckmate,
     GameOverStalemate,

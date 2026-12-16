@@ -4,8 +4,8 @@ use shakmaty::File;
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
 use super::{
-    BoardState, Captured, GameStatus, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece,
-    Square, TilesMap,
+    BoardState, Captured, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece, Square,
+    TilesMap,
 };
 
 #[derive(EntityEvent, Debug, PartialEq, Eq)]
@@ -163,10 +163,8 @@ impl Command for UpdateBoardState {
         board_state.make_board_move(from_sq, to_sq, promotion);
 
         let game_status = board_state.game_status();
-        *world.resource_mut::<GameStatus>() = game_status;
-
         if game_status.is_game_over() {
-            world.trigger(GameOver);
+            world.trigger(GameOver(game_status));
         }
     }
 }
@@ -183,7 +181,10 @@ pub struct MovePieceCompleted {
 mod tests {
     use crate::{
         game::{
-            LoadGame, board::parse_board, menu::test::TestMenuStateInGamePlugin, ui::GameUiPlugin,
+            LoadGame,
+            board::{GameStatus, parse_board},
+            menu::test::TestMenuStateInGamePlugin,
+            ui::GameUiPlugin,
         },
         utils::GameTestPlugin,
     };
@@ -316,5 +317,26 @@ mod tests {
 
         assert!(!app.world().entity(pawn).contains::<PromotingPiece>());
         assert_eq!(pawn, app.world().resource::<PiecesMap>().at(Square::B8));
+    }
+
+    #[test]
+    fn move_that_ends_game_triggers_game_over_with_status() {
+        /// The statuses of the `GameOver` events that are triggered.
+        #[derive(Resource, Default)]
+        struct GameOverStatuses(Vec<GameStatus>);
+
+        // The queen mates on `g7`, where the king protects it.
+        let mut app = build_app("7k/Q7/6K1/8/8/8/8/8 w - - 0 1");
+        app.init_resource::<GameOverStatuses>();
+        app.add_observer(|game_over: On<GameOver>, mut statuses: ResMut<GameOverStatuses>| {
+            statuses.0.push(game_over.0);
+        });
+        let queen = app.world().resource::<PiecesMap>().at(Square::A7);
+
+        app.world_mut().trigger(MovePiece::new(queen, Square::A7, Square::G7, None, false));
+        app.update();
+
+        let statuses = &app.world().resource::<GameOverStatuses>().0;
+        assert_eq!(&vec![GameStatus::GameOverCheckmate], statuses);
     }
 }
