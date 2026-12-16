@@ -92,6 +92,25 @@ mod tests {
     };
 
     #[test]
+    fn startup_enters_menu_state_of_fen_argument() {
+        let cases = [
+            ("no FEN argument", None, MenuState::Main),
+            ("FEN argument", Some("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), MenuState::Game),
+        ];
+
+        for (case, fen, expected) in cases {
+            let mut app = App::new();
+            app.add_plugins(GameTestPlugin);
+            app.add_plugins(GameMenuLogicPlugin);
+            app.insert_resource(CliArgs { fen: fen.map(|fen| board::parse_fen(fen).unwrap()) });
+            app.add_systems(PostStartup, load_game_on_startup);
+            app.update();
+
+            assert_eq!(expected, **app.world().resource::<State<MenuState>>(), "case: {case}");
+        }
+    }
+
+    #[test]
     fn startup_fen_shows_capture_displays() {
         // Only the kings are left, so each player has captured every piece type.
         let fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";

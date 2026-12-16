@@ -210,8 +210,6 @@ impl Plugin for GameMenuLogicPlugin {
         app.init_state::<MenuState>();
         // Observers
         app.add_observer(set_state_to_game_on_load);
-        // Systems
-        app.add_systems(Startup, init_menu_state_from_cli);
     }
 }
 
