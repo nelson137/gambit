@@ -48,13 +48,9 @@ impl Plugin for GameLogicPlugin {
 
 fn load_game_on_startup(world: &mut World) {
     let cli_args = world.resource::<CliArgs>();
-    let (data, menu_state) = match cli_args.fen.as_deref().map(board::parse_fen) {
+    let (data, menu_state) = match cli_args.fen.clone() {
         None => ((default(), 0, 1), MenuState::Main),
-        Some(Err(err)) => {
-            error!("{err}");
-            return;
-        }
-        Some(Ok(data)) => (data, MenuState::Game),
+        Some(data) => (data, MenuState::Game),
     };
 
     world.trigger(LoadGame::new(data.0, data.1, data.2, menu_state));
@@ -111,7 +107,7 @@ mod tests {
         app.add_plugins(GameTestPlugin);
         app.add_plugins(TestMenuStateInGamePlugin);
         app.add_plugins(GameUiPlugin);
-        app.insert_resource(CliArgs { fen: Some(fen.to_string()) });
+        app.insert_resource(CliArgs { fen: Some(board::parse_fen(fen).unwrap()) });
         app.add_systems(PostStartup, load_game_on_startup);
         app.update();
 

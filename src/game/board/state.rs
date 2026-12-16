@@ -22,18 +22,8 @@ pub struct BoardState {
 
 impl FromWorld for BoardState {
     fn from_world(world: &mut World) -> Self {
-        let fen = world.get_resource::<CliArgs>().and_then(|cli| cli.fen.as_deref());
-        let (board, half_move_clock, full_move_count) = match fen {
-            Some(fen) => match parse_fen(fen) {
-                Ok(data) => data,
-                Err(err) => {
-                    warn!("{err}");
-                    warn!("Using default board");
-                    (Chess::default(), 0, 1)
-                }
-            },
-            None => (Chess::default(), 0, 1),
-        };
+        let fen = world.get_resource::<CliArgs>().and_then(|cli| cli.fen.clone());
+        let (board, half_move_clock, full_move_count) = fen.unwrap_or((Chess::default(), 0, 1));
 
         let mut piece_state_counters = HashMap::with_capacity(300);
         let hash = board.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0;
@@ -426,7 +416,7 @@ mod tests {
 
     fn build_board_state(fen: &str) -> BoardState {
         let mut world = World::new();
-        world.insert_resource(CliArgs { fen: Some(fen.into()) });
+        world.insert_resource(CliArgs { fen: Some(parse_fen(fen).unwrap()) });
         world.init_resource::<BoardState>();
         world.remove_resource().unwrap()
     }
