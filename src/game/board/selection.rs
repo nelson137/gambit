@@ -431,7 +431,7 @@ mod tests {
 
         use crate::game::{
             board::{CaptureHint, MoveHint, PieceMeta, TilesMap},
-            menu::test::TestMenuStateInGamePlugin,
+            menu::GameMenuLogicPlugin,
             ui::GameUiPlugin,
         };
 
@@ -440,7 +440,7 @@ mod tests {
         pub fn build_app() -> App {
             let mut app = App::new();
             app.add_plugins(crate::utils::GameTestPlugin)
-                .add_plugins(TestMenuStateInGamePlugin)
+                .add_plugins(GameMenuLogicPlugin)
                 .add_plugins(GameUiPlugin)
                 .add_plugins(SelectionPlugin);
             app.update();

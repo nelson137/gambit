@@ -86,7 +86,6 @@ mod tests {
     use crate::utils::GameTestPlugin;
 
     use super::{
-        menu::test::TestMenuStateInGamePlugin,
         panels::{CaptureCount, CaptureDisplay},
         *,
     };
@@ -117,7 +116,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(GameTestPlugin);
-        app.add_plugins(TestMenuStateInGamePlugin);
+        app.add_plugins(GameMenuLogicPlugin);
         app.add_plugins(GameUiPlugin);
         app.insert_resource(CliArgs { fen: Some(board::parse_fen(fen).unwrap()) });
         app.add_systems(PostStartup, load_game_on_startup);

@@ -214,20 +214,6 @@ impl Plugin for GameMenuLogicPlugin {
 }
 
 #[cfg(test)]
-pub mod test {
-    use super::*;
-
-    pub struct TestMenuStateInGamePlugin;
-
-    impl Plugin for TestMenuStateInGamePlugin {
-        fn build(&self, app: &mut App) {
-            app.init_state::<MenuState>();
-            app.add_systems(PreStartup, |mut s: ResMut<NextState<_>>| s.set(MenuState::Game));
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use std::{thread, time::Duration};
 

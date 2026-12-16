@@ -288,7 +288,7 @@ mod tests {
             game::{
                 LoadGame,
                 board::{MovePiece, PiecesMap, Square},
-                menu::test::TestMenuStateInGamePlugin,
+                menu::GameMenuLogicPlugin,
                 ui::GameUiPlugin,
             },
             utils::GameTestPlugin,
@@ -300,7 +300,7 @@ mod tests {
         fn build_app(fen: &str) -> App {
             let mut app = App::new();
             app.add_plugins(GameTestPlugin);
-            app.add_plugins(TestMenuStateInGamePlugin);
+            app.add_plugins(GameMenuLogicPlugin);
             app.add_plugins(GameUiPlugin);
             app.update();
             app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap()));
