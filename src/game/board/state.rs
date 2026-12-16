@@ -155,10 +155,18 @@ impl BoardState {
         &self.board
     }
 
+    /// Set the board and the move counts to those given, and restart the repetition counts.
+    ///
+    /// The repetition counts belong to one game, so the positions of the earlier game no longer
+    /// count toward a three-fold repetition. The given board is the first occurrence of its
+    /// position in the new game.
     pub fn set_board(&mut self, board: &Chess, half_move_clock: u8, full_move_count: u16) {
         self.board.clone_from(board);
         self.half_move_clock = half_move_clock;
         self.full_move_count = full_move_count;
+
+        self.piece_state_counters.clear();
+        self.count_position();
     }
 }
 
@@ -239,6 +247,11 @@ impl BoardState {
                 });
         self.board.play_unchecked(mov);
 
+        self.count_position();
+    }
+
+    /// Count one occurrence of the board's position toward a three-fold repetition.
+    fn count_position(&mut self) {
         let hash = self.board.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0;
         *self.piece_state_counters.entry(hash).or_default() += 1;
     }
@@ -464,6 +477,53 @@ mod tests {
 
         for (rights, color, expected) in cases {
             assert_eq!(expected, rights.to_fen_letters(color), "{rights:?} of {color:?}");
+        }
+    }
+
+    mod set_board {
+        use super::*;
+
+        /// Knight moves that return both players to the position that they start from.
+        const KNIGHT_ROUND_TRIP: [(Square, Square); 4] = [
+            (Square::G1, Square::F3),
+            (Square::G8, Square::F6),
+            (Square::F3, Square::G1),
+            (Square::F6, Square::G8),
+        ];
+
+        #[test]
+        fn restarts_repetition_counts() {
+            let mut board_state = build_board_state("default");
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+
+            board_state.set_board(&Chess::default(), 0, 1);
+
+            // The round trip is the second occurrence of the starting position in the new game. It
+            // would be the third if the two of the earlier game still counted.
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+        }
+
+        #[test]
+        fn counts_given_board_as_first_occurrence() {
+            // The board state starts from another position, so only `set_board` can count the
+            // starting position.
+            let mut board_state = build_board_state("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+
+            board_state.set_board(&Chess::default(), 0, 1);
+
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+            assert_eq!(GameStatus::Ongoing, board_state.game_status());
+            for (from_sq, to_sq) in KNIGHT_ROUND_TRIP {
+                board_state.make_board_move(from_sq, to_sq, None);
+            }
+            assert_eq!(GameStatus::GameOverRepetition, board_state.game_status());
         }
     }
 
