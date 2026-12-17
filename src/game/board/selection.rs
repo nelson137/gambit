@@ -8,8 +8,8 @@ use crate::{
 };
 
 use super::{
-    BoardState, HighlightTile, HighlightTilesMap, Hint, MovePiece, PiecesMap, Square,
-    StartPromotion, TileCaptureHintsMap, TileMoveHintsMap,
+    BoardState, HighlightTile, HighlightTilesMap, Hint, MovePiece, MovePieceCompleted, PiecesMap,
+    Square, StartPromotion, TileCaptureHintsMap, TileMoveHintsMap,
 };
 
 pub struct SelectionPlugin;
@@ -32,8 +32,8 @@ impl Plugin for SelectionPlugin {
             commands.trigger(Unselect);
             commands.trigger(DisableLastMove);
         });
-        // Observers - MovePiece
-        app.add_observer(unselect_on_move_piece);
+        // Observers - MovePieceCompleted
+        app.add_observer(unselect_on_move_piece_completed);
         // Observers - StartPromotion
         app.add_observer(|_start_promotion: On<StartPromotion>, mut commands: Commands| {
             commands.trigger(Unselect);
@@ -259,8 +259,15 @@ impl ShowingIndicator {
     }
 }
 
-fn unselect_on_move_piece(move_piece: On<MovePiece>, mut commands: Commands) {
-    let MovePiece { from_sq, to_sq, .. } = *move_piece;
+/// Clear the selection, and highlight the squares of the completed move as the last move.
+///
+/// A move that only starts a promotion is not completed, so it leaves the highlight of the last
+/// move as it is.
+fn unselect_on_move_piece_completed(
+    move_piece_completed: On<MovePieceCompleted>,
+    mut commands: Commands,
+) {
+    let MovePieceCompleted { from_sq, to_sq, .. } = *move_piece_completed;
     commands.trigger(Unselect);
     commands.trigger(DisableLastMove);
     commands.trigger(EnableLastMove(from_sq, to_sq));
@@ -413,14 +420,19 @@ impl DisableLastMove {
 
 #[cfg(test)]
 mod tests {
-    use bevy::platform::collections::HashSet;
-
-    use crate::game::board::{PieceColor, PieceType, PromotingPiece, parse_board};
+    use crate::game::board::{PieceColor, PieceType, PromotingPiece, PromotionButton, parse_board};
 
     use super::*;
 
     mod utils {
-        use bevy::platform::collections::HashSet;
+        use bevy::{
+            camera::NormalizedRenderTarget,
+            picking::{
+                backend::HitData,
+                pointer::{Location, PointerId},
+            },
+            platform::collections::HashSet,
+        };
 
         use crate::game::{
             board::{CaptureHint, MoveHint, PieceMeta, TilesMap},
@@ -436,6 +448,9 @@ mod tests {
                 .add_plugins(GameMenuLogicPlugin)
                 .add_plugins(GameUiPlugin)
                 .add_plugins(SelectionPlugin);
+            // The color wheel of the feathers plugins observes every pointer press and reads the UI
+            // scale. In the game the UI plugin of Bevy adds it.
+            app.init_resource::<UiScale>();
             app.update();
             app.world_mut().trigger(LoadGame::in_game_default());
             app.update();
@@ -454,6 +469,7 @@ mod tests {
             fn set_selected(&mut self, square: Square);
             fn set_hints(&mut self, squares: impl IntoIterator<Item = Square>);
             fn set_dragging_piece(&mut self, square: Square);
+            fn press(&mut self, entity: Entity);
 
             fn entity_debug_name(&mut self, entity: Entity) -> String;
 
@@ -462,6 +478,7 @@ mod tests {
             fn assert_selected(&mut self, expected: Option<Square>);
             fn assert_move_hints(&mut self, expected: impl IntoIterator<Item = Square>);
             fn assert_capture_hints(&mut self, expected: impl IntoIterator<Item = Square>);
+            fn assert_last_move(&mut self, expected: impl IntoIterator<Item = Square>);
             fn assert_piece_on_tile(&mut self, sq: Square, color: PieceColor, typ: PieceType);
         }
 
@@ -506,6 +523,20 @@ mod tests {
             fn set_dragging_piece(&mut self, square: Square) {
                 let piece = self.pieces_map().at(square);
                 self.world_mut().entity_mut(piece).insert(Dragging { original_square: square });
+            }
+
+            fn press(&mut self, entity: Entity) {
+                let location = Location {
+                    target: NormalizedRenderTarget::None { width: 0, height: 0 },
+                    position: Vec2::ZERO,
+                };
+                self.world_mut().trigger(PointerPress {
+                    entity,
+                    pointer: Pointer::new(PointerId::Mouse, location),
+                    button: PointerButton::Primary,
+                    hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+                    count: 1,
+                });
             }
 
             fn entity_debug_name(&mut self, entity: Entity) -> String {
@@ -577,6 +608,21 @@ mod tests {
                 let actual = q.iter(self.world()).collect::<HashSet<_>>();
 
                 assert_eq!(actual, expected, "enabled capture hint entities");
+            }
+
+            #[track_caller]
+            fn assert_last_move(&mut self, expected: impl IntoIterator<Item = Square>) {
+                let highlights_map = self.highlights_map();
+
+                let expected =
+                    expected.into_iter().map(|sq| highlights_map.at(sq)).collect::<HashSet<_>>();
+
+                let mut q = self
+                    .world_mut()
+                    .query_filtered::<Entity, (With<HighlightTile>, With<LastMove>)>();
+                let actual = q.iter(self.world()).collect::<HashSet<_>>();
+
+                assert_eq!(expected, actual, "highlight tile entities of the last move");
             }
 
             #[track_caller]
@@ -958,13 +1004,82 @@ mod tests {
             app.update();
 
             // Only the squares of the move that was made last are highlighted.
-            let highlights_map = app.highlights_map();
-            let expected = HashSet::from([highlights_map.at(from_sq), highlights_map.at(to_sq)]);
-            let world = app.world_mut();
-            let mut q_last_move =
-                world.query_filtered::<Entity, (With<HighlightTile>, With<LastMove>)>();
-            let actual = q_last_move.iter(world).collect::<HashSet<_>>();
-            assert_eq!(expected, actual, "move: {from_sq} to {to_sq}");
+            app.assert_last_move([from_sq, to_sq]);
         }
+    }
+
+    #[test]
+    fn selection_cleared_on_move_that_starts_promotion() {
+        let mut app = build_app();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
+        app.update();
+        app.assert_selected(Some(Square::A7));
+        app.assert_move_hints([Square::A8]);
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
+        app.update();
+
+        app.assert_selected(None);
+        app.assert_move_hints([]);
+    }
+
+    #[test]
+    fn last_move_kept_on_cancelled_promotion() {
+        // Bug reproduction:
+        // - Start with a white pawn on `a7`, and black to move
+        // - `Kb2`
+        // - Drag the pawn to `a8`, which starts the promotion
+        // - Cancel the promotion
+        // - `a7` and `a8` are highlighted as the last move, although the pawn has not moved
+
+        let mut app = build_app();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K b - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        // `Kb2`
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A1));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::B2)));
+        app.update();
+        // Start the promotion
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
+        app.update();
+
+        // A press that is not on a promotion button cancels the promotion
+        let tile = app.tiles_map().at(Square::H8);
+        app.press(tile);
+        app.update();
+
+        let pawn = app.pieces_map().at(Square::A7);
+        assert!(!app.world().entity(pawn).contains::<PromotingPiece>());
+        app.assert_last_move([Square::A1, Square::B2]);
+    }
+
+    #[test]
+    fn last_move_highlighted_on_finished_promotion() {
+        let mut app = build_app();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        // Start the promotion
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A7));
+        app.update();
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A8)));
+        app.update();
+
+        // A press on any promotion button promotes the pawn
+        let world = app.world_mut();
+        let mut q_buttons = world.query_filtered::<Entity, With<PromotionButton>>();
+        let button = q_buttons.iter(world).next().unwrap();
+        app.press(button);
+        app.update();
+
+        assert!(app.pieces_map().has(Square::A8));
+        app.assert_last_move([Square::A7, Square::A8]);
     }
 }

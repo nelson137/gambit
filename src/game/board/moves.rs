@@ -86,6 +86,8 @@ pub fn move_piece(
     commands.queue(UpdateBoardState::new(from_sq, to_sq, promotion));
 
     commands.trigger(MovePieceCompleted {
+        from_sq,
+        to_sq,
         is_promotion: promotion.is_some(),
         is_capture: description.captured_sq.is_some(),
         is_castle: description.castle_rook_move.is_some(),
@@ -150,8 +152,14 @@ impl Command for UpdateBoardState {
     }
 }
 
+/// The move of a piece from `from_sq` to `to_sq` has been made on the board.
+///
+/// A move that only starts a promotion does not trigger this event. The move that finishes the
+/// promotion does.
 #[derive(Event)]
 pub struct MovePieceCompleted {
+    pub from_sq: Square,
+    pub to_sq: Square,
     pub is_promotion: bool,
     pub is_capture: bool,
     pub is_castle: bool,
