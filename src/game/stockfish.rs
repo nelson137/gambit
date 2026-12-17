@@ -316,18 +316,8 @@ fn stockfish_update(
                     trace!(response = line, "Stockfish");
                     *sf_state = SfState::Idle;
 
-                    let mut chunks = line.splitn(3, ' ');
-                    chunks.next();
-                    let bestmove = chunks.next().expect("invalid bestmove response from stockfish");
-                    if !bestmove.len() == 4 {
-                        panic!("Unexpected move from stockfish: {bestmove}");
-                    }
-
-                    let from_sq = Square::from_str(&bestmove[0..2]).unwrap_or_else(|_| {
-                        panic!("Invalid source square in move from stockfish: {bestmove}")
-                    });
-                    let to_sq = Square::from_str(&bestmove[2..4]).unwrap_or_else(|_| {
-                        panic!("Invalid destination square in move from stockfish: {bestmove}")
+                    let (from_sq, to_sq) = parse_bestmove(line).unwrap_or_else(|| {
+                        panic!("Invalid `bestmove` response from Stockfish: {line}")
                     });
 
                     commands.trigger(MovePiece::new(from_sq, to_sq, None, true));
@@ -343,23 +333,14 @@ fn stockfish_update(
                     trace!(response = line, "Stockfish");
                     *sf_state = SfState::Idle;
 
-                    let stat = match line.split_whitespace().nth(2) {
-                        Some(value) => value.to_string(),
+                    match parse_final_evaluation(line) {
+                        Some(value) => {
+                            eval_bar_writer.write(EvaluationUpdate(value));
+                        }
                         None => {
                             warn!(response = line, "Unexpected response from Stockfish to `eval`");
-                            break 'is_waiting;
                         }
-                    };
-
-                    let value = match stat.parse::<f32>() {
-                        Ok(value) => value,
-                        Err(err) => {
-                            warn!(stat, "Failed to parse evaluation stat from Stockfish: {err}");
-                            break 'is_waiting;
-                        }
-                    };
-
-                    eval_bar_writer.write(EvaluationUpdate(value));
+                    }
 
                     break 'is_waiting;
                 }
@@ -409,6 +390,26 @@ fn stockfish_update(
     }
 }
 
+/// Parse the squares of the move in the given `bestmove` response of Stockfish.
+///
+/// Return the square that the move is from and the square that it is to, without the piece type of
+/// a promotion. Return `None` when the response has no move, or when its move does not start with
+/// two squares.
+fn parse_bestmove(response: &str) -> Option<(Square, Square)> {
+    let mov = response.split(' ').nth(1)?;
+    let from_sq = Square::from_str(mov.get(0..2)?).ok()?;
+    let to_sq = Square::from_str(mov.get(2..4)?).ok()?;
+    Some((from_sq, to_sq))
+}
+
+/// Parse the evaluation in the given `Final evaluation` response of Stockfish.
+///
+/// Return the evaluation in pawns, from the side of white. Return `None` when the response has no
+/// evaluation.
+fn parse_final_evaluation(response: &str) -> Option<f32> {
+    response.split_whitespace().nth(2)?.parse().ok()
+}
+
 fn update_eval_bar(
     _move_piece_completed: On<MovePieceCompleted>,
     mut stockfish: ResMut<Stockfish>,
@@ -452,3 +453,86 @@ fn stockfish_move(
 
 #[cfg(not(feature = "stockfish-player"))]
 fn stockfish_move(_load_game: On<LoadGame>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod parse_bestmove {
+        use super::*;
+
+        #[test]
+        fn parses_squares_of_move() {
+            let actual = parse_bestmove("bestmove a2a3");
+            assert_eq!(Some((Square::A2, Square::A3)), actual);
+        }
+
+        #[test]
+        fn parses_squares_of_move_before_ponder_move() {
+            let actual = parse_bestmove("bestmove e1g1 ponder e8e7");
+            assert_eq!(Some((Square::E1, Square::G1)), actual);
+        }
+
+        #[test]
+        fn parses_squares_of_promotion() {
+            let actual = parse_bestmove("bestmove a7a8q ponder a1b2");
+            assert_eq!(Some((Square::A7, Square::A8)), actual);
+        }
+
+        #[test]
+        fn rejects_response_for_position_without_legal_move() {
+            let actual = parse_bestmove("bestmove (none)");
+            assert_eq!(None, actual);
+        }
+
+        #[test]
+        fn rejects_response_without_move() {
+            let actual = parse_bestmove("bestmove");
+            assert_eq!(None, actual);
+        }
+
+        #[test]
+        fn rejects_move_with_one_square() {
+            let actual = parse_bestmove("bestmove e2");
+            assert_eq!(None, actual);
+        }
+
+        #[test]
+        fn rejects_move_with_invalid_square() {
+            let actual = parse_bestmove("bestmove e2e9");
+            assert_eq!(None, actual);
+        }
+    }
+
+    mod parse_final_evaluation {
+        use super::*;
+
+        #[test]
+        fn parses_evaluation_in_favor_of_white() {
+            let response =
+                "Final evaluation       +0.28 (white side) [with scaled NNUE, hybrid, ...]";
+            let actual = parse_final_evaluation(response);
+            assert_eq!(Some(0.28), actual);
+        }
+
+        #[test]
+        fn parses_evaluation_in_favor_of_black() {
+            let response =
+                "Final evaluation       -8.70 (white side) [with scaled NNUE, hybrid, ...]";
+            let actual = parse_final_evaluation(response);
+            assert_eq!(Some(-8.7), actual);
+        }
+
+        #[test]
+        fn rejects_response_for_position_in_check() {
+            let actual = parse_final_evaluation("Final evaluation: none (in check)");
+            assert_eq!(None, actual);
+        }
+
+        #[test]
+        fn rejects_response_without_evaluation() {
+            let actual = parse_final_evaluation("Final evaluation");
+            assert_eq!(None, actual);
+        }
+    }
+}
