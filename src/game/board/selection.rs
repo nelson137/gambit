@@ -1,4 +1,4 @@
-use std::fmt::{self, Write};
+use std::fmt;
 
 use bevy::prelude::*;
 
@@ -103,9 +103,6 @@ impl fmt::Display for MouseSelectionEvent {
 fn handle_mouse_selection_events(
     mut commands: Commands,
     mut selection_state: ResMut<SelectionState>,
-    highlights_map: Res<HighlightTilesMap>,
-    move_hints_map: Res<TileMoveHintsMap>,
-    capture_hints_map: Res<TileCaptureHintsMap>,
     pieces_map: Res<PiecesMap>,
     board_state: Res<BoardState>,
     mut message_reader: MessageReader<MouseSelectionEvent>,
@@ -185,11 +182,7 @@ fn handle_mouse_selection_events(
                 let piece = pieces_map.at(to_sq);
                 commands.entity(piece).insert(Dragging { original_square: to_sq });
                 // Update selection & hints
-                let hl_tile = highlights_map.at(to_sq);
-                let (move_squares, capture_squares) = board_state.calculate_valid_moves(to_sq);
-                let mut hints = move_hints_map.many(&move_squares);
-                hints.extend(&capture_hints_map.many(&capture_squares));
-                commands.trigger(Select { highlight: hl_tile, hints });
+                commands.trigger(Select(to_sq));
                 // Set state to SelectingDragging
                 *selection_state = SelectionState::SelectingDragging(to_sq);
             }
@@ -218,11 +211,7 @@ fn handle_mouse_selection_events(
                 let piece = pieces_map.at(square);
                 commands.entity(piece).insert(Dragging { original_square: square });
                 // Update selection & hints
-                let hl_tile = highlights_map.at(square);
-                let (move_squares, capture_squares) = board_state.calculate_valid_moves(square);
-                let mut hints = move_hints_map.many(&move_squares);
-                hints.extend(&capture_hints_map.many(&capture_squares));
-                commands.trigger(Select { highlight: hl_tile, hints });
+                commands.trigger(Select(square));
                 // Set state to SelectingDragging
                 *selection_state = SelectionState::SelectingDragging(square);
             }
@@ -276,34 +265,36 @@ pub fn unselect_on_move_piece(move_piece: On<MovePiece>, mut commands: Commands)
     commands.trigger(EnableLastMove(from_sq, to_sq));
 }
 
+/// Select the given square, in place of the square that is selected.
+///
+/// Highlight the square, and show a hint on every square that its piece can legally move to.
 #[derive(Event, Debug)]
-struct Select {
-    highlight: Entity,
-    hints: Vec<Entity>,
-}
+struct Select(Square);
 
 impl fmt::Display for Select {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Select(")?;
-        f.write_fmt(format_args!("highlight={}, hints=", self.highlight))?;
-        if !self.hints.is_empty() {
-            f.write_fmt(format_args!("{}", self.hints[0]))?;
-            if self.hints.len() > 1 {
-                for e in &self.hints[1..] {
-                    f.write_fmt(format_args!(",{e}"))?;
-                }
-            }
-        }
-        f.write_char(')')?;
-        Ok(())
+        let Self(square) = *self;
+        f.write_fmt(format_args!("Select({square})"))
     }
 }
 
 impl Select {
-    fn handle(select: On<Self>, mut commands: Commands) {
+    fn handle(
+        select: On<Self>,
+        mut commands: Commands,
+        board_state: Res<BoardState>,
+        highlights_map: Res<HighlightTilesMap>,
+        move_hints_map: Res<TileMoveHintsMap>,
+        capture_hints_map: Res<TileCaptureHintsMap>,
+    ) {
+        let Self(square) = *select;
+        let (move_squares, capture_squares) = board_state.calculate_valid_moves(square);
+        let mut hints = move_hints_map.many(&move_squares);
+        hints.extend(&capture_hints_map.many(&capture_squares));
+
         commands.trigger(Unselect);
-        commands.trigger(EnableSelectionHighlight(select.highlight));
-        commands.trigger_many::<EnableHint>(&select.hints);
+        commands.trigger(EnableSelectionHighlight(highlights_map.at(square)));
+        commands.trigger_many::<EnableHint>(&hints);
     }
 }
 
