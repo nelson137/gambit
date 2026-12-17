@@ -34,9 +34,8 @@ impl Plugin for StockfishPlugin {
         app.init_resource::<SfProtocol>();
         app.init_resource::<StockfishPlayerColor>();
         // Observers
-        app.add_observer(update_eval_bar);
+        app.add_observer(analyze_position_on_move_piece_completed);
         app.add_observer(set_stockfish_player_color_on_load_game);
-        app.add_observer(stockfish_move);
         // Systems
         app.add_systems(PostStartup, initialize_stockfish);
         app.add_systems(PostUpdate, stockfish_update);
@@ -240,7 +239,7 @@ pub struct SfProtocol {
 }
 
 impl SfProtocol {
-    // #[cfg(feature = "debug-inspector")]
+    #[cfg(any(test, feature = "debug-inspector"))]
     pub fn push_cmd(&mut self, command: SfCommand) {
         self.command_queue.push_back(command);
     }
@@ -446,16 +445,26 @@ fn stockfish_update(
 }
 
 // ======================================================================
-// Evaluation
+// Requests
 
-/// Ask Stockfish for the evaluation of the position on the board. Run when a move has been made.
-fn update_eval_bar(
+/// Ask Stockfish for the evaluation of the position on the board, and for its move when Stockfish
+/// is to move. Run when a move has been made.
+///
+/// Send the position once, then ask for the evaluation, then start the search. One observer does
+/// all of it because the observers of an event run in no fixed order. Without the
+/// `stockfish-player` feature Stockfish is never to move.
+fn analyze_position_on_move_piece_completed(
     _move_piece_completed: On<MovePieceCompleted>,
     board_state: Res<BoardState>,
+    #[cfg(feature = "stockfish-player")] sf_color: Res<StockfishPlayerColor>,
     mut protocol: ResMut<SfProtocol>,
 ) {
-    protocol.push_cmd(SfCommand::Position(board_state.fen()));
-    protocol.push_cmd(SfCommand::Eval);
+    protocol.extend_cmds([SfCommand::Position(board_state.fen()), SfCommand::Eval]);
+
+    #[cfg(feature = "stockfish-player")]
+    if is_stockfish_to_move(&board_state, sf_color.0) {
+        protocol.extend_cmds([SfCommand::Go, SfCommand::Sleep(2500), SfCommand::Stop]);
+    }
 }
 
 // ======================================================================
@@ -477,26 +486,6 @@ fn set_stockfish_player_color_on_load_game(
     let primary_color = PieceColor(load_game.board.turn());
     player_color.0 = !primary_color;
 }
-
-#[cfg(feature = "stockfish-player")]
-fn stockfish_move(
-    _move_piece_completed: On<MovePieceCompleted>,
-    board_state: Res<BoardState>,
-    sf_color: Res<StockfishPlayerColor>,
-    mut protocol: ResMut<SfProtocol>,
-) {
-    if is_stockfish_to_move(&board_state, sf_color.0) {
-        protocol.extend_cmds([
-            SfCommand::Position(board_state.fen()),
-            SfCommand::Go,
-            SfCommand::Sleep(2500),
-            SfCommand::Stop,
-        ]);
-    }
-}
-
-#[cfg(not(feature = "stockfish-player"))]
-fn stockfish_move(_load_game: On<LoadGame>) {}
 
 /// Return whether Stockfish, which plays the given color, is to move in the given board state.
 ///
@@ -774,13 +763,29 @@ mod tests {
         }
     }
 
-    mod update_eval_bar {
+    mod analyze_position_on_move_piece_completed {
         use crate::{
             game::{board::parse_board, menu::GameMenuLogicPlugin, ui::GameUiPlugin},
             utils::GameTestPlugin,
         };
 
         use super::*;
+
+        /// Build an app with the game UI and the observer, where Stockfish plays the given color,
+        /// and load the board of the given FEN.
+        fn build_app(fen: &str, sf_color: PieceColor) -> App {
+            let mut app = App::new();
+            app.add_plugins(GameTestPlugin);
+            app.add_plugins(GameMenuLogicPlugin);
+            app.add_plugins(GameUiPlugin);
+            app.init_resource::<SfProtocol>();
+            app.insert_resource(StockfishPlayerColor(sf_color));
+            app.add_observer(analyze_position_on_move_piece_completed);
+            app.update();
+            app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap()));
+            app.update();
+            app
+        }
 
         #[test]
         fn sends_position_of_board_before_eval() {
@@ -790,16 +795,7 @@ mod tests {
             // - The eval bar shows the evaluation of the position that Stockfish was sent last, or
             //   of the start position when it was sent none
 
-            let mut app = App::new();
-            app.add_plugins(GameTestPlugin);
-            app.add_plugins(GameMenuLogicPlugin);
-            app.add_plugins(GameUiPlugin);
-            app.init_resource::<SfProtocol>();
-            app.add_observer(update_eval_bar);
-            app.update();
-            let board = parse_board("4k3/8/8/8/8/8/8/3QK3 w - - 0 1").unwrap();
-            app.world_mut().trigger(LoadGame::in_game(board));
-            app.update();
+            let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1", PieceColor::WHITE);
 
             app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
             app.update();
@@ -810,6 +806,41 @@ mod tests {
                 vec![SfOutput::Send(position), SfOutput::Send(SfCommand::Eval)],
                 protocol.advance(),
             );
+        }
+
+        #[cfg(feature = "stockfish-player")]
+        #[test]
+        fn starts_search_after_eval_on_turn_of_stockfish() {
+            let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1", PieceColor::BLACK);
+
+            app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
+            app.update();
+
+            let protocol = app.world().resource::<SfProtocol>();
+            let expected = VecDeque::from([
+                SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string()),
+                SfCommand::Eval,
+                SfCommand::Go,
+                SfCommand::Sleep(2500),
+                SfCommand::Stop,
+            ]);
+            assert_eq!(expected, protocol.command_queue);
+        }
+
+        #[cfg(feature = "stockfish-player")]
+        #[test]
+        fn starts_no_search_on_turn_of_other_player() {
+            let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1", PieceColor::WHITE);
+
+            app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
+            app.update();
+
+            let protocol = app.world().resource::<SfProtocol>();
+            let expected = VecDeque::from([
+                SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string()),
+                SfCommand::Eval,
+            ]);
+            assert_eq!(expected, protocol.command_queue);
         }
     }
 
