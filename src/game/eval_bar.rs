@@ -75,3 +75,32 @@ pub fn update_eval_bar(
         bar_node.height = percent(p);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_bar_for_forced_mate_by_white() {
+        let mut app = App::new();
+        app.add_plugins(EvaluationBarPlugin);
+        let bar = app.world_mut().spawn((EvaluationBar, Node::default())).id();
+
+        app.world_mut().write_message(EvaluationUpdate(f32::INFINITY));
+        app.update();
+
+        assert_eq!(percent(100.0), app.world().entity(bar).get::<Node>().unwrap().height);
+    }
+
+    #[test]
+    fn empties_bar_for_forced_mate_by_black() {
+        let mut app = App::new();
+        app.add_plugins(EvaluationBarPlugin);
+        let bar = app.world_mut().spawn((EvaluationBar, Node::default())).id();
+
+        app.world_mut().write_message(EvaluationUpdate(f32::NEG_INFINITY));
+        app.update();
+
+        assert_eq!(percent(0.0), app.world().entity(bar).get::<Node>().unwrap().height);
+    }
+}

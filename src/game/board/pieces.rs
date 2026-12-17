@@ -106,6 +106,10 @@ impl fmt::Display for PieceColor {
 impl PieceColor {
     pub const BLACK: Self = Self(shakmaty::Color::Black);
     pub const WHITE: Self = Self(shakmaty::Color::White);
+
+    pub fn fold_wb<T>(self, white: T, black: T) -> T {
+        self.0.fold_wb(white, black)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

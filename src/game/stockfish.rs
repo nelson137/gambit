@@ -7,7 +7,6 @@ use std::{
     path::PathBuf,
     process::{self, ChildStdin, Stdio},
     str::FromStr,
-    time::Duration,
 };
 
 use bevy::{prelude::*, tasks::IoTaskPool};
@@ -23,6 +22,9 @@ use super::{
 
 const STOCKFISH_EXECUTABLE: &[u8] =
     include_bytes!("../../target/stockfish/Stockfish-sf_15/src/stockfish");
+
+/// The depth to which Stockfish searches a position.
+const SEARCH_DEPTH: u32 = 15;
 
 pub struct StockfishPlugin;
 
@@ -52,10 +54,14 @@ pub enum SfCommand {
     IsReady,
     UciNewGame,
     Position(String), // FEN
-    Go,
-    Sleep(u32), // milliseconds
-    Stop,
-    Eval,
+    /// Search the position that was sent last, to `SEARCH_DEPTH`.
+    Go {
+        depth: u32,
+        /// The side that is to move in the position.
+        side_to_move: PieceColor,
+        /// Whether the game makes the best move of the search.
+        play_best_move: bool,
+    },
     #[cfg(feature = "debug-inspector")]
     Custom(String),
 }
@@ -67,10 +73,7 @@ impl SfCommand {
             Self::IsReady => Cow::Borrowed("isready\n"),
             Self::UciNewGame => Cow::Borrowed("ucinewgame\n"),
             Self::Position(fen) => Cow::Owned(format!("position fen {fen}\n")),
-            Self::Go => Cow::Borrowed("go infinite\n"),
-            Self::Sleep(_) => Cow::Borrowed(""),
-            Self::Stop => Cow::Borrowed("stop\n"),
-            Self::Eval => Cow::Borrowed("eval\n"),
+            Self::Go { .. } => Cow::Owned(format!("go depth {SEARCH_DEPTH}\n")),
             #[cfg(feature = "debug-inspector")]
             Self::Custom(s) => Cow::Borrowed(s.as_str()),
         }
@@ -228,14 +231,16 @@ pub enum SfMessage {
 /// response that the last sent command waits for.
 ///
 /// The commands are sent in order. A command that Stockfish answers makes the conversation wait for
-/// the response before the next command is sent, and `SfCommand::Sleep` makes it sleep first.
+/// the response before the next command is sent.
 #[derive(Resource, Default)]
 pub struct SfProtocol {
     state: SfState,
     command_queue: VecDeque<SfCommand>,
-    /// The responses of Stockfish that no wait has looked at, in the order that they arrived.
+    /// The responses of Stockfish that no wait has read, in the order that they arrived.
     responses: VecDeque<String>,
-    sleep_timer: Option<Timer>,
+    /// The evaluation of the position by the search in progress, as of the last response with a
+    /// score that was read. It is in pawns from the side of white, and infinite for a forced mate.
+    search_evaluation: Option<f32>,
 }
 
 impl SfProtocol {
@@ -248,21 +253,6 @@ impl SfProtocol {
         self.command_queue.extend(commands);
     }
 
-    /// Advance the sleep by the given time, and end it once its time has passed.
-    fn tick(&mut self, delta: Duration) {
-        if let Some(sleep_timer) = &mut self.sleep_timer {
-            sleep_timer.tick(delta);
-            if sleep_timer.just_finished() {
-                self.sleep_timer = None;
-            }
-        }
-    }
-
-    /// Return whether the conversation sleeps.
-    fn is_sleeping(&self) -> bool {
-        self.sleep_timer.is_some()
-    }
-
     /// Take the given responses of Stockfish, in the order that they arrived.
     fn receive(&mut self, responses: impl IntoIterator<Item = String>) {
         self.responses.extend(responses);
@@ -271,34 +261,28 @@ impl SfProtocol {
     /// Continue the conversation, and return what the game does for it, in order.
     ///
     /// End the wait for a response once the response is among the received ones, and return what it
-    /// holds. Then send the next commands, up to the first that Stockfish answers or the first
-    /// sleep. Do nothing while the conversation sleeps or the response has not been received.
+    /// holds. Then send the next commands, up to the first that Stockfish answers. Do nothing while
+    /// the response has not been received.
+    ///
+    /// The end of a search returns the evaluation of the position, and then the best move when the
+    /// search was sent to make it.
     fn advance(&mut self) -> Vec<SfOutput> {
         let mut outputs = Vec::new();
 
-        if self.is_sleeping() {
-            return outputs;
-        }
-
         if self.state != SfState::Idle {
-            let Some(response) = self.pop_awaited_response() else { return outputs };
+            let Some(response) = self.read_responses() else { return outputs };
             trace!(response = response.as_str(), "Stockfish");
 
-            match self.state {
-                SfState::WaitingFinishSearch => {
+            if let SfState::WaitingFinishSearch { play_best_move, .. } = self.state {
+                if let Some(evaluation) = self.search_evaluation.take() {
+                    outputs.push(SfOutput::Evaluation(evaluation));
+                }
+                if play_best_move {
                     let (from_sq, to_sq) = parse_bestmove(&response).unwrap_or_else(|| {
                         panic!("Invalid `bestmove` response from Stockfish: {response}")
                     });
                     outputs.push(SfOutput::BestMove { from_sq, to_sq });
                 }
-                SfState::WaitingEval => match parse_final_evaluation(&response) {
-                    Some(value) => outputs.push(SfOutput::Evaluation(value)),
-                    None => {
-                        let response = response.as_str();
-                        warn!(response, "Unexpected response from Stockfish to `eval`");
-                    }
-                },
-                SfState::Idle | SfState::WaitingUci | SfState::WaitingReady => {}
             }
 
             self.state = SfState::Idle;
@@ -307,11 +291,6 @@ impl SfProtocol {
         while let Some(command) = self.command_queue.pop_front() {
             trace!(?command, "Stockfish");
             match command {
-                SfCommand::Sleep(ms) => {
-                    let sleep_timer = Timer::from_seconds(ms as f32 / 1000.0, TimerMode::Once);
-                    self.sleep_timer = Some(sleep_timer);
-                    break;
-                }
                 SfCommand::Uci => {
                     self.state = SfState::WaitingUci;
                     outputs.push(SfOutput::Send(command));
@@ -322,13 +301,8 @@ impl SfProtocol {
                     outputs.push(SfOutput::Send(command));
                     break;
                 }
-                SfCommand::Stop => {
-                    self.state = SfState::WaitingFinishSearch;
-                    outputs.push(SfOutput::Send(command));
-                    break;
-                }
-                SfCommand::Eval => {
-                    self.state = SfState::WaitingEval;
+                SfCommand::Go { side_to_move, play_best_move, .. } => {
+                    self.state = SfState::WaitingFinishSearch { side_to_move, play_best_move };
                     outputs.push(SfOutput::Send(command));
                     break;
                 }
@@ -339,12 +313,20 @@ impl SfProtocol {
         outputs
     }
 
-    /// Remove the received responses up to the one that the state waits for, and return that
-    /// response. Remove all of them and return `None` when it is not among them.
-    fn pop_awaited_response(&mut self) -> Option<String> {
+    /// Read the received responses in order, up to the one that the state waits for, and return
+    /// that response. Read all of them and return `None` when it is not among them.
+    ///
+    /// A response that is read is removed. During a search, a response with a score sets the
+    /// evaluation of the search.
+    fn read_responses(&mut self) -> Option<String> {
         while let Some(response) = self.responses.pop_front() {
             if self.state.awaits(&response) {
                 return Some(response);
+            }
+            if let SfState::WaitingFinishSearch { side_to_move, .. } = self.state
+                && let Some(score) = parse_info_score(&response)
+            {
+                self.search_evaluation = Some(side_to_move.fold_wb(score, -score));
             }
         }
         None
@@ -357,8 +339,10 @@ enum SfState {
     Idle,
     WaitingUci,
     WaitingReady,
-    WaitingFinishSearch,
-    WaitingEval,
+    WaitingFinishSearch {
+        side_to_move: PieceColor,
+        play_best_move: bool,
+    },
 }
 
 impl SfState {
@@ -368,8 +352,7 @@ impl SfState {
             Self::Idle => false,
             Self::WaitingUci => response == "uciok",
             Self::WaitingReady => response == "readyok",
-            Self::WaitingFinishSearch => response.starts_with("bestmove"),
-            Self::WaitingEval => response.starts_with("Final evaluation"),
+            Self::WaitingFinishSearch { .. } => response.starts_with("bestmove"),
         }
     }
 }
@@ -379,9 +362,10 @@ impl SfState {
 enum SfOutput {
     /// Send the command to Stockfish.
     Send(SfCommand),
-    /// Make the move that Stockfish has chosen.
+    /// Make the best move of the search of Stockfish.
     BestMove { from_sq: Square, to_sq: Square },
-    /// Show the evaluation of the position by Stockfish.
+    /// Show the evaluation of the position by Stockfish. It is in pawns from the side of white, and
+    /// infinite for a forced mate.
     Evaluation(f32),
 }
 
@@ -397,12 +381,25 @@ fn parse_bestmove(response: &str) -> Option<(Square, Square)> {
     Some((from_sq, to_sq))
 }
 
-/// Parse the evaluation in the given `Final evaluation` response of Stockfish.
+/// Parse the score in the given `info` response of Stockfish to a search.
 ///
-/// Return the evaluation in pawns, from the side of white. Return `None` when the response has no
-/// evaluation.
-fn parse_final_evaluation(response: &str) -> Option<f32> {
-    response.split_whitespace().nth(2)?.parse().ok()
+/// Return the score in pawns, from the side that is to move in the searched position. The score of
+/// a forced mate is infinite: positive when the side to move mates, and negative when it is mated.
+/// Return `None` when the response is not an `info` response with a score.
+fn parse_info_score(response: &str) -> Option<f32> {
+    let mut words = response.split_whitespace();
+    if words.next()? != "info" {
+        return None;
+    }
+    words.find(|word| *word == "score")?;
+    let unit = words.next()?;
+    let value: i32 = words.next()?.parse().ok()?;
+    match unit {
+        "cp" => Some(value as f32 / 100.0),
+        "mate" if value > 0 => Some(f32::INFINITY),
+        "mate" => Some(f32::NEG_INFINITY),
+        _ => None,
+    }
 }
 
 // ======================================================================
@@ -410,18 +407,11 @@ fn parse_final_evaluation(response: &str) -> Option<f32> {
 
 fn stockfish_update(
     mut commands: Commands,
-    time: Res<Time>,
     #[cfg(feature = "debug-inspector")] mut sf_comms: ResMut<SfCommunications>,
     mut stockfish: ResMut<Stockfish>,
     mut protocol: ResMut<SfProtocol>,
     mut eval_bar_writer: MessageWriter<EvaluationUpdate>,
 ) {
-    // The responses of Stockfish stay unread while the conversation sleeps
-    protocol.tick(time.delta());
-    if protocol.is_sleeping() {
-        return;
-    }
-
     let responses: Vec<_> = stockfish.iter_responses().collect();
     #[cfg(feature = "debug-inspector")]
     sf_comms.extend(responses.iter().cloned().map(SfMessage::Response));
@@ -447,24 +437,29 @@ fn stockfish_update(
 // ======================================================================
 // Requests
 
-/// Ask Stockfish for the evaluation of the position on the board, and for its move when Stockfish
-/// is to move. Run when a move has been made.
+/// Ask Stockfish to search the position on the board. Run when a move has been made.
 ///
-/// Send the position once, then ask for the evaluation, then start the search. One observer does
-/// all of it because the observers of an event run in no fixed order. Without the
-/// `stockfish-player` feature Stockfish is never to move.
+/// The search produces the evaluation of the position, and the move of Stockfish when Stockfish is
+/// to move. Without the `stockfish-player` feature Stockfish is never to move.
 fn analyze_position_on_move_piece_completed(
     _move_piece_completed: On<MovePieceCompleted>,
     board_state: Res<BoardState>,
     #[cfg(feature = "stockfish-player")] sf_color: Res<StockfishPlayerColor>,
     mut protocol: ResMut<SfProtocol>,
 ) {
-    protocol.extend_cmds([SfCommand::Position(board_state.fen()), SfCommand::Eval]);
-
     #[cfg(feature = "stockfish-player")]
-    if is_stockfish_to_move(&board_state, sf_color.0) {
-        protocol.extend_cmds([SfCommand::Go, SfCommand::Sleep(2500), SfCommand::Stop]);
-    }
+    let play_best_move = is_stockfish_to_move(&board_state, sf_color.0);
+    #[cfg(not(feature = "stockfish-player"))]
+    let play_best_move = false;
+
+    protocol.extend_cmds([
+        SfCommand::Position(board_state.fen()),
+        SfCommand::Go {
+            depth: SEARCH_DEPTH,
+            side_to_move: board_state.side_to_move(),
+            play_best_move,
+        },
+    ]);
 }
 
 // ======================================================================
@@ -515,16 +510,16 @@ mod tests {
         #[test]
         fn sends_commands_in_order() {
             let mut protocol = SfProtocol::default();
+            let go =
+                SfCommand::Go { depth: 1, side_to_move: PieceColor::WHITE, play_best_move: false };
             protocol.push_cmd(SfCommand::UciNewGame);
-            protocol.extend_cmds([
-                SfCommand::Position("8/8/8/8/8/8/8/8 w - - 0 1".into()),
-                SfCommand::Go,
-            ]);
+            protocol
+                .extend_cmds([SfCommand::Position("8/8/8/8/8/8/8/8 w - - 0 1".into()), go.clone()]);
 
             let expected = vec![
                 SfOutput::Send(SfCommand::UciNewGame),
                 SfOutput::Send(SfCommand::Position("8/8/8/8/8/8/8/8 w - - 0 1".into())),
-                SfOutput::Send(SfCommand::Go),
+                SfOutput::Send(go),
             ];
             assert_eq!(expected, protocol.advance());
         }
@@ -561,18 +556,21 @@ mod tests {
             let cases = [
                 ("uci", SfCommand::Uci, "readyok", "uciok"),
                 ("isready", SfCommand::IsReady, "uciok", "readyok"),
-                ("stop", SfCommand::Stop, "info depth 20 pv e7e5", "bestmove e7e5 ponder g1f3"),
                 (
-                    "eval",
-                    SfCommand::Eval,
-                    "NNUE evaluation        +0.31 (white side)",
-                    "Final evaluation       +0.28 (white side)",
+                    "go",
+                    SfCommand::Go {
+                        depth: 1,
+                        side_to_move: PieceColor::WHITE,
+                        play_best_move: false,
+                    },
+                    "info depth 15 score cp 43 pv e2e4 c7c5",
+                    "bestmove e2e4 ponder c7c5",
                 ),
             ];
 
             for (case, command, other_response, response) in cases {
                 let mut protocol = SfProtocol::default();
-                protocol.extend_cmds([command, SfCommand::Go]);
+                protocol.extend_cmds([command, SfCommand::UciNewGame]);
                 protocol.advance();
 
                 protocol.receive([other_response.to_string()]);
@@ -580,7 +578,8 @@ mod tests {
 
                 protocol.receive([response.to_string()]);
                 let outputs = protocol.advance();
-                assert_eq!(Some(&SfOutput::Send(SfCommand::Go)), outputs.last(), "case: {case}");
+                let expected = SfOutput::Send(SfCommand::UciNewGame);
+                assert_eq!(Some(&expected), outputs.last(), "case: {case}");
             }
         }
 
@@ -592,24 +591,153 @@ mod tests {
             // - The response is skipped, so the wait for it never ends
 
             let mut protocol = SfProtocol::default();
-            protocol.extend_cmds([SfCommand::IsReady, SfCommand::Go]);
+            protocol.extend_cmds([SfCommand::IsReady, SfCommand::UciNewGame]);
             protocol.advance();
             assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
 
             protocol.receive(["readyok".to_string()]);
 
-            assert_eq!(vec![SfOutput::Send(SfCommand::Go)], protocol.advance());
+            assert_eq!(vec![SfOutput::Send(SfCommand::UciNewGame)], protocol.advance());
         }
 
         #[test]
-        fn returns_best_move_of_search() {
+        fn returns_evaluation_of_search() {
             let mut protocol = SfProtocol::default();
-            protocol.push_cmd(SfCommand::Stop);
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::WHITE,
+                play_best_move: false,
+            });
             protocol.advance();
 
-            protocol.receive(["bestmove e7e5 ponder g1f3".to_string()]);
+            protocol.receive([
+                "info depth 15 score cp 43 pv e2e4 c7c5".to_string(),
+                "bestmove e2e4 ponder c7c5".to_string(),
+            ]);
 
-            let expected = vec![SfOutput::BestMove { from_sq: Square::E7, to_sq: Square::E5 }];
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+        }
+
+        #[test]
+        fn returns_evaluation_of_last_score_of_search() {
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::WHITE,
+                play_best_move: false,
+            });
+            protocol.advance();
+
+            protocol.receive([
+                "info depth 14 score cp 30 pv d2d4 d7d5".to_string(),
+                "info depth 15 score cp 43 pv e2e4 c7c5".to_string(),
+                "bestmove e2e4 ponder c7c5".to_string(),
+            ]);
+
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+        }
+
+        #[test]
+        fn returns_evaluation_from_side_of_white_on_turn_of_black() {
+            // Bug reproduction:
+            // - Load `r4bkr/ppp3pp/2n1b3/3Bp3/8/8/PPPP1PPP/RNB1K2R w KQ - 0 1` and play `a3`
+            // - Black can win the bishop on `d5`
+            // - The eval bar shows an advantage for white
+
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::BLACK,
+                play_best_move: false,
+            });
+            protocol.advance();
+
+            // Stockfish scores a position from the side that is to move.
+            protocol.receive([
+                "info depth 15 score cp 768 pv e6d5 f2f3".to_string(),
+                "bestmove e6d5 ponder f2f3".to_string(),
+            ]);
+
+            assert_eq!(vec![SfOutput::Evaluation(-7.68)], protocol.advance());
+        }
+
+        #[test]
+        fn returns_infinite_evaluation_for_forced_mate() {
+            // Bug reproduction:
+            // - Load `r4bkr/ppp3pp/2n1b3/3Bp3/8/8/PPPP1PPP/RNB1K2R w KQ - 0 1`, where white mates
+            //   in one, and play `a3` and `a6`
+            // - White still mates in one
+            // - The eval bar shows an advantage of two pawns for white
+
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::WHITE,
+                play_best_move: false,
+            });
+            protocol.advance();
+
+            protocol.receive([
+                "info depth 15 score mate 1 pv d5e6".to_string(),
+                "bestmove d5e6".to_string(),
+            ]);
+
+            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance());
+        }
+
+        #[test]
+        fn keeps_evaluation_of_search_until_best_move_arrives() {
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::WHITE,
+                play_best_move: false,
+            });
+            protocol.advance();
+
+            protocol.receive(["info depth 15 score cp 43 pv e2e4 c7c5".to_string()]);
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
+            protocol.receive(["bestmove e2e4 ponder c7c5".to_string()]);
+
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+        }
+
+        #[test]
+        fn returns_evaluation_of_position_without_legal_move() {
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::BLACK,
+                play_best_move: false,
+            });
+            protocol.advance();
+
+            // Black is checkmated.
+            protocol
+                .receive(["info depth 0 score mate 0".to_string(), "bestmove (none)".to_string()]);
+
+            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance());
+        }
+
+        #[test]
+        fn returns_best_move_of_search_after_evaluation() {
+            let mut protocol = SfProtocol::default();
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::BLACK,
+                play_best_move: true,
+            });
+            protocol.advance();
+
+            protocol.receive([
+                "info depth 15 score cp -31 pv e7e5 g1f3".to_string(),
+                "bestmove e7e5 ponder g1f3".to_string(),
+            ]);
+
+            let expected = vec![
+                SfOutput::Evaluation(0.31),
+                SfOutput::BestMove { from_sq: Square::E7, to_sq: Square::E5 },
+            ];
             assert_eq!(expected, protocol.advance());
         }
 
@@ -617,71 +745,16 @@ mod tests {
         #[should_panic(expected = "Invalid `bestmove` response from Stockfish: bestmove (none)")]
         fn panics_on_best_move_without_move() {
             let mut protocol = SfProtocol::default();
-            protocol.push_cmd(SfCommand::Stop);
+            protocol.push_cmd(SfCommand::Go {
+                depth: 1,
+                side_to_move: PieceColor::BLACK,
+                play_best_move: true,
+            });
             protocol.advance();
 
             protocol.receive(["bestmove (none)".to_string()]);
 
             protocol.advance();
-        }
-
-        #[test]
-        fn returns_evaluation() {
-            let mut protocol = SfProtocol::default();
-            protocol.push_cmd(SfCommand::Eval);
-            protocol.advance();
-
-            let response =
-                "Final evaluation       +0.28 (white side) [with scaled NNUE, hybrid, ...]";
-            protocol.receive([response.to_string()]);
-
-            assert_eq!(vec![SfOutput::Evaluation(0.28)], protocol.advance());
-        }
-
-        #[test]
-        fn returns_no_evaluation_for_position_in_check() {
-            let mut protocol = SfProtocol::default();
-            protocol.extend_cmds([SfCommand::Eval, SfCommand::Go]);
-            protocol.advance();
-
-            protocol.receive(["Final evaluation: none (in check)".to_string()]);
-
-            // The wait ends without an evaluation.
-            assert_eq!(vec![SfOutput::Send(SfCommand::Go)], protocol.advance());
-        }
-
-        #[test]
-        fn sleeps_at_sleep_command() {
-            let mut protocol = SfProtocol::default();
-            protocol.extend_cmds([SfCommand::Go, SfCommand::Sleep(2500), SfCommand::Stop]);
-
-            assert_eq!(vec![SfOutput::Send(SfCommand::Go)], protocol.advance());
-            assert!(protocol.is_sleeping());
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
-        }
-
-        #[test]
-        fn stays_asleep_before_time_of_sleep_has_passed() {
-            let mut protocol = SfProtocol::default();
-            protocol.extend_cmds([SfCommand::Sleep(2500), SfCommand::Stop]);
-            protocol.advance();
-
-            protocol.tick(Duration::from_millis(2499));
-
-            assert!(protocol.is_sleeping());
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
-        }
-
-        #[test]
-        fn continues_sending_after_time_of_sleep_has_passed() {
-            let mut protocol = SfProtocol::default();
-            protocol.extend_cmds([SfCommand::Sleep(2500), SfCommand::Stop]);
-            protocol.advance();
-
-            protocol.tick(Duration::from_millis(2500));
-
-            assert!(!protocol.is_sleeping());
-            assert_eq!(vec![SfOutput::Send(SfCommand::Stop)], protocol.advance());
         }
     }
 
@@ -731,34 +804,56 @@ mod tests {
         }
     }
 
-    mod parse_final_evaluation {
+    mod parse_info_score {
         use super::*;
 
         #[test]
-        fn parses_evaluation_in_favor_of_white() {
-            let response =
-                "Final evaluation       +0.28 (white side) [with scaled NNUE, hybrid, ...]";
-            let actual = parse_final_evaluation(response);
-            assert_eq!(Some(0.28), actual);
+        fn parses_score_in_pawns() {
+            let response = "info depth 15 seldepth 17 multipv 1 score cp 43 nodes 150042 nps \
+                            714485 hashfull 55 tbhits 0 time 210 pv e2e4 c7c5";
+            let actual = parse_info_score(response);
+            assert_eq!(Some(0.43), actual);
         }
 
         #[test]
-        fn parses_evaluation_in_favor_of_black() {
-            let response =
-                "Final evaluation       -8.70 (white side) [with scaled NNUE, hybrid, ...]";
-            let actual = parse_final_evaluation(response);
-            assert_eq!(Some(-8.7), actual);
+        fn parses_score_against_side_to_move() {
+            let actual = parse_info_score("info depth 15 seldepth 19 score cp -148 pv e2a6 h3g2");
+            assert_eq!(Some(-1.48), actual);
         }
 
         #[test]
-        fn rejects_response_for_position_in_check() {
-            let actual = parse_final_evaluation("Final evaluation: none (in check)");
+        fn parses_mate_by_side_to_move_as_infinite() {
+            let actual = parse_info_score("info depth 12 seldepth 2 score mate 1 pv d5e6");
+            assert_eq!(Some(f32::INFINITY), actual);
+        }
+
+        #[test]
+        fn parses_mate_of_side_to_move_as_negative_infinite() {
+            let actual = parse_info_score("info depth 12 seldepth 6 score mate -3 pv g8h8 d5e6");
+            assert_eq!(Some(f32::NEG_INFINITY), actual);
+        }
+
+        #[test]
+        fn parses_score_of_checkmated_side_to_move_as_negative_infinite() {
+            let actual = parse_info_score("info depth 0 score mate 0");
+            assert_eq!(Some(f32::NEG_INFINITY), actual);
+        }
+
+        #[test]
+        fn rejects_info_response_without_score() {
+            let actual = parse_info_score("info depth 15 currmove e2e4 currmovenumber 1");
             assert_eq!(None, actual);
         }
 
         #[test]
-        fn rejects_response_without_evaluation() {
-            let actual = parse_final_evaluation("Final evaluation");
+        fn rejects_score_without_value() {
+            let actual = parse_info_score("info depth 15 score cp");
+            assert_eq!(None, actual);
+        }
+
+        #[test]
+        fn rejects_response_that_is_not_info() {
+            let actual = parse_info_score("bestmove e2e4 ponder c7c5");
             assert_eq!(None, actual);
         }
     }
@@ -788,10 +883,10 @@ mod tests {
         }
 
         #[test]
-        fn sends_position_of_board_before_eval() {
+        fn sends_position_of_board_before_search() {
             // Bug reproduction:
             // - Make a move
-            // - `eval` is sent to Stockfish without the position of the board
+            // - Stockfish is asked for the evaluation without the position of the board
             // - The eval bar shows the evaluation of the position that Stockfish was sent last, or
             //   of the start position when it was sent none
 
@@ -801,16 +896,20 @@ mod tests {
             app.update();
 
             let mut protocol = app.world_mut().resource_mut::<SfProtocol>();
-            let position = SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string());
-            assert_eq!(
-                vec![SfOutput::Send(position), SfOutput::Send(SfCommand::Eval)],
-                protocol.advance(),
-            );
+            let expected = vec![
+                SfOutput::Send(SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string())),
+                SfOutput::Send(SfCommand::Go {
+                    depth: SEARCH_DEPTH,
+                    side_to_move: PieceColor::BLACK,
+                    play_best_move: false,
+                }),
+            ];
+            assert_eq!(expected, protocol.advance());
         }
 
         #[cfg(feature = "stockfish-player")]
         #[test]
-        fn starts_search_after_eval_on_turn_of_stockfish() {
+        fn plays_best_move_of_search_on_turn_of_stockfish() {
             let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1", PieceColor::BLACK);
 
             app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
@@ -819,17 +918,18 @@ mod tests {
             let protocol = app.world().resource::<SfProtocol>();
             let expected = VecDeque::from([
                 SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string()),
-                SfCommand::Eval,
-                SfCommand::Go,
-                SfCommand::Sleep(2500),
-                SfCommand::Stop,
+                SfCommand::Go {
+                    depth: SEARCH_DEPTH,
+                    side_to_move: PieceColor::BLACK,
+                    play_best_move: true,
+                },
             ]);
             assert_eq!(expected, protocol.command_queue);
         }
 
         #[cfg(feature = "stockfish-player")]
         #[test]
-        fn starts_no_search_on_turn_of_other_player() {
+        fn plays_no_best_move_on_turn_of_other_player() {
             let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1", PieceColor::WHITE);
 
             app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
@@ -838,7 +938,11 @@ mod tests {
             let protocol = app.world().resource::<SfProtocol>();
             let expected = VecDeque::from([
                 SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string()),
-                SfCommand::Eval,
+                SfCommand::Go {
+                    depth: SEARCH_DEPTH,
+                    side_to_move: PieceColor::BLACK,
+                    play_best_move: false,
+                },
             ]);
             assert_eq!(expected, protocol.command_queue);
         }
