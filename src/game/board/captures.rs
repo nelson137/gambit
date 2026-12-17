@@ -287,7 +287,7 @@ mod tests {
         use crate::{
             game::{
                 LoadGame,
-                board::{MovePiece, PiecesMap, Square},
+                board::{MovePiece, Square},
                 menu::GameMenuLogicPlugin,
                 ui::GameUiPlugin,
             },
@@ -322,9 +322,8 @@ mod tests {
         #[test]
         fn counts_captured_piece() {
             let mut app = build_app("3rk3/8/8/8/8/8/8/3QK3 w - - 0 1");
-            let queen = app.world().resource::<PiecesMap>().at(Square::D1);
 
-            app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+            app.world_mut().trigger(MovePiece::new(Square::D1, Square::D8, None, false));
             app.update();
 
             let capture_state = app.world().resource::<CaptureState>();
@@ -336,10 +335,9 @@ mod tests {
         fn counts_promoted_pawn_as_captured() {
             // White still has its queen, so the queen that it promotes to is a second one.
             let mut app = build_app("7k/P7/8/8/8/8/8/3QK3 w - - 0 1");
-            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
 
             let promotion = Some(PieceType::QUEEN);
-            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
             app.update();
 
             let capture_state = app.world().resource::<CaptureState>();
@@ -351,12 +349,11 @@ mod tests {
         fn adds_piece_beyond_starting_set_to_advantage() {
             // White still has its queen, so the queen that it promotes to is a second one.
             let mut app = build_app("7k/P7/8/8/8/8/8/3QK3 w - - 0 1");
-            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
             let advantage = app.world().resource::<CaptureState>().get_advantage();
             assert_eq!(Some((PieceColor::WHITE, 10)), advantage);
 
             let promotion = Some(PieceType::QUEEN);
-            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
             app.update();
 
             // The advantage grows by the value of the queen less that of the pawn.
@@ -368,12 +365,11 @@ mod tests {
         fn removes_capture_of_piece_type_that_pawn_promotes_to() {
             // White has already lost its queen.
             let mut app = build_app("7k/P7/8/8/8/8/8/4K3 w - - 0 1");
-            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
             let capture_state = app.world().resource::<CaptureState>();
             assert_eq!(1, capture_state[PieceColor::BLACK][PieceType::QUEEN].count);
 
             let promotion = Some(PieceType::QUEEN);
-            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
             app.update();
 
             let capture_state = app.world().resource::<CaptureState>();
@@ -386,13 +382,11 @@ mod tests {
             // White promotes to a second queen, and Black captures the queen that White started
             // with.
             let mut app = build_app("1r1rk3/P7/8/8/8/8/8/3QK3 w - - 0 1");
-            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
-            let rook = app.world().resource::<PiecesMap>().at(Square::D8);
             let promotion = Some(PieceType::QUEEN);
-            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
             app.update();
 
-            app.world_mut().trigger(MovePiece::new(rook, Square::D8, Square::D1, None, false));
+            app.world_mut().trigger(MovePiece::new(Square::D8, Square::D1, None, false));
             app.update();
 
             let capture_state = app.world().resource::<CaptureState>();
@@ -405,13 +399,11 @@ mod tests {
             // White has already lost its queen, and Black captures the queen that White promotes
             // to.
             let mut app = build_app("1r5k/P7/8/8/8/8/8/7K w - - 0 1");
-            let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
-            let rook = app.world().resource::<PiecesMap>().at(Square::B8);
             let promotion = Some(PieceType::QUEEN);
-            app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
             app.update();
 
-            app.world_mut().trigger(MovePiece::new(rook, Square::B8, Square::A8, None, false));
+            app.world_mut().trigger(MovePiece::new(Square::B8, Square::A8, None, false));
             app.update();
 
             let capture_state = app.world().resource::<CaptureState>();

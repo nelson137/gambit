@@ -41,6 +41,7 @@ impl Plugin for BoardPlugin {
         // Observers
         app.add_observer(set_board_on_load_game);
         app.add_observer(spawn_pieces_on_load_game);
+        app.add_observer(move_piece);
         app.add_observer(ShowEndGameIcon::handle);
         app.add_observer(ShowCheckmateIcons::handle);
         app.add_observer(ShowDrawIcons::handle);

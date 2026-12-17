@@ -7,9 +7,12 @@ use super::{
     TilesMap,
 };
 
-#[derive(EntityEvent, Debug, PartialEq, Eq)]
+/// Move the piece on `from_sq` to `to_sq`.
+///
+/// A pawn's move to the last rank promotes the pawn to the piece type of `promotion`, or starts a
+/// promotion when `promotion` is `None`.
+#[derive(Event, Debug, PartialEq, Eq)]
 pub struct MovePiece {
-    pub entity: Entity,
     pub from_sq: Square,
     pub to_sq: Square,
     pub promotion: Option<PieceType>,
@@ -18,13 +21,12 @@ pub struct MovePiece {
 
 impl MovePiece {
     pub fn new(
-        entity: Entity,
         from_sq: Square,
         to_sq: Square,
         promotion: Option<PieceType>,
         animate: bool,
     ) -> Self {
-        Self { entity, from_sq, to_sq, promotion, animate }
+        Self { from_sq, to_sq, promotion, animate }
     }
 }
 
@@ -36,7 +38,8 @@ pub fn move_piece(
     board_state: Res<BoardState>,
     mut q_info: Query<(&mut PieceMeta, &mut ImageNode)>,
 ) {
-    let MovePiece { entity, from_sq, to_sq, promotion, animate } = *move_piece;
+    let MovePiece { from_sq, to_sq, promotion, animate } = *move_piece;
+    let entity = pieces_map.at(from_sq);
     let Ok((mut meta, mut image)) = q_info.get_mut(entity) else { return };
     // The type that makes the move. A promotion changes the type of the piece below.
     let PieceMeta { color, typ } = *meta;
@@ -186,7 +189,7 @@ mod tests {
         let mut app = build_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1");
         let queen = app.world().resource::<PiecesMap>().at(Square::D1);
 
-        app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::D1, Square::D8, None, false));
         app.update();
 
         let pieces_map = app.world().resource::<PiecesMap>();
@@ -200,7 +203,7 @@ mod tests {
         let queen = app.world().resource::<PiecesMap>().at(Square::D1);
         let rook = app.world().resource::<PiecesMap>().at(Square::D8);
 
-        app.world_mut().trigger(MovePiece::new(queen, Square::D1, Square::D8, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::D1, Square::D8, None, false));
         app.update();
 
         let pieces_map = app.world().resource::<PiecesMap>();
@@ -215,7 +218,7 @@ mod tests {
         let white_pawn = app.world().resource::<PiecesMap>().at(Square::E5);
         let black_pawn = app.world().resource::<PiecesMap>().at(Square::D5);
 
-        app.world_mut().trigger(MovePiece::new(white_pawn, Square::E5, Square::D6, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::E5, Square::D6, None, false));
         app.update();
 
         let pieces_map = app.world().resource::<PiecesMap>();
@@ -231,7 +234,7 @@ mod tests {
         let white_knight = app.world().resource::<PiecesMap>().at(Square::E4);
         let black_pawn = app.world().resource::<PiecesMap>().at(Square::D5);
 
-        app.world_mut().trigger(MovePiece::new(white_knight, Square::E4, Square::D6, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::E4, Square::D6, None, false));
         app.update();
 
         let pieces_map = app.world().resource::<PiecesMap>();
@@ -250,7 +253,7 @@ mod tests {
         let king = app.world().resource::<PiecesMap>().at(Square::E1);
         let rook = app.world().resource::<PiecesMap>().at(Square::H1);
 
-        app.world_mut().trigger(MovePiece::new(king, Square::E1, Square::G1, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::E1, Square::G1, None, false));
         app.update();
 
         let pieces_map = app.world().resource::<PiecesMap>();
@@ -266,7 +269,7 @@ mod tests {
         let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
 
         let promotion = Some(PieceType::QUEEN);
-        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+        app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
         app.update();
 
         let expected = PieceMeta::new(PieceColor::WHITE, PieceType::QUEEN);
@@ -282,14 +285,13 @@ mod tests {
 
         let mut app = build_app("8/P7/8/8/8/8/8/k6K w - - 0 1");
         let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
-        let king = app.world().resource::<PiecesMap>().at(Square::A1);
         let promotion = Some(PieceType::QUEEN);
-        app.world_mut().trigger(MovePiece::new(pawn, Square::A7, Square::A8, promotion, false));
+        app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
         app.update();
-        app.world_mut().trigger(MovePiece::new(king, Square::A1, Square::B2, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::A1, Square::B2, None, false));
         app.update();
 
-        app.world_mut().trigger(MovePiece::new(pawn, Square::A8, Square::B8, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::A8, Square::B8, None, false));
 
         app.update();
 
@@ -309,9 +311,8 @@ mod tests {
         app.add_observer(|game_over: On<GameOver>, mut kinds: ResMut<GameOverKinds>| {
             kinds.0.push(game_over.0);
         });
-        let queen = app.world().resource::<PiecesMap>().at(Square::A7);
 
-        app.world_mut().trigger(MovePiece::new(queen, Square::A7, Square::G7, None, false));
+        app.world_mut().trigger(MovePiece::new(Square::A7, Square::G7, None, false));
         app.update();
 
         let kinds = &app.world().resource::<GameOverKinds>().0;

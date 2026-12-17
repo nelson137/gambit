@@ -32,6 +32,8 @@ impl Plugin for SelectionPlugin {
             commands.trigger(Unselect);
             commands.trigger(DisableLastMove);
         });
+        // Observers - MovePiece
+        app.add_observer(unselect_on_move_piece);
         // Observers - StartPromotion
         app.add_observer(|_start_promotion: On<StartPromotion>, mut commands: Commands| {
             commands.trigger(Unselect);
@@ -194,8 +196,7 @@ fn handle_mouse_selection_events(
                 *selection_state = SelectionState::Selected(square);
             }
             SelectionStateAction::Move { from_sq, to_sq, animate } => {
-                let piece = pieces_map.at(from_sq);
-                commands.trigger(MovePiece::new(piece, from_sq, to_sq, None, animate));
+                commands.trigger(MovePiece::new(from_sq, to_sq, None, animate));
                 // Set state to Unselected
                 *selection_state = SelectionState::Unselected;
             }
@@ -258,7 +259,7 @@ impl ShowingIndicator {
     }
 }
 
-pub fn unselect_on_move_piece(move_piece: On<MovePiece>, mut commands: Commands) {
+fn unselect_on_move_piece(move_piece: On<MovePiece>, mut commands: Commands) {
     let MovePiece { from_sq, to_sq, .. } = *move_piece;
     commands.trigger(Unselect);
     commands.trigger(DisableLastMove);
@@ -273,8 +274,7 @@ struct Select(Square);
 
 impl fmt::Display for Select {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let Self(square) = *self;
-        f.write_fmt(format_args!("Select({square})"))
+        f.write_fmt(format_args!("Select({})", self.0))
     }
 }
 
@@ -287,13 +287,13 @@ impl Select {
         move_hints_map: Res<TileMoveHintsMap>,
         capture_hints_map: Res<TileCaptureHintsMap>,
     ) {
-        let Self(square) = *select;
-        let (move_squares, capture_squares) = board_state.calculate_valid_moves(square);
+        let hl_tile = highlights_map.at(select.0);
+        let (move_squares, capture_squares) = board_state.calculate_valid_moves(select.0);
         let mut hints = move_hints_map.many(&move_squares);
         hints.extend(&capture_hints_map.many(&capture_squares));
 
         commands.trigger(Unselect);
-        commands.trigger(EnableSelectionHighlight(highlights_map.at(square)));
+        commands.trigger(EnableSelectionHighlight(hl_tile));
         commands.trigger_many::<EnableHint>(&hints);
     }
 }
@@ -413,6 +413,8 @@ impl DisableLastMove {
 
 #[cfg(test)]
 mod tests {
+    use bevy::platform::collections::HashSet;
+
     use crate::game::board::{PieceColor, PieceType, PromotingPiece, parse_board};
 
     use super::*;
@@ -926,5 +928,43 @@ mod tests {
         let pawn = app.pieces_map().at(Square::A7);
         assert!(app.world().entity(pawn).contains::<PromotingPiece>());
         assert_eq!(None, app.world().entity(pawn).get::<Dragging>());
+    }
+
+    #[test]
+    fn selection_cleared_on_piece_move() {
+        let mut app = build_app();
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::D2));
+        app.update();
+        app.assert_selected(Some(Square::D2));
+        app.assert_move_hints([Square::D3, Square::D4]);
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::D4)));
+        app.update();
+
+        app.assert_selected(None);
+        app.assert_move_hints([]);
+    }
+
+    #[test]
+    fn last_move_highlighted_on_piece_move() {
+        let mut app = build_app();
+        // The moves to make, in order.
+        let moves = [(Square::D2, Square::D4), (Square::D7, Square::D5)];
+
+        for (from_sq, to_sq) in moves {
+            app.world_mut().write_message(MouseSelectionEvent::MouseDown(from_sq));
+            app.update();
+            app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(to_sq)));
+            app.update();
+
+            // Only the squares of the move that was made last are highlighted.
+            let highlights_map = app.highlights_map();
+            let expected = HashSet::from([highlights_map.at(from_sq), highlights_map.at(to_sq)]);
+            let world = app.world_mut();
+            let mut q_last_move =
+                world.query_filtered::<Entity, (With<HighlightTile>, With<LastMove>)>();
+            let actual = q_last_move.iter(world).collect::<HashSet<_>>();
+            assert_eq!(expected, actual, "move: {from_sq} to {to_sq}");
+        }
     }
 }

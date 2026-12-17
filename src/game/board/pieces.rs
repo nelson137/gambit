@@ -214,8 +214,6 @@ pub(super) fn spawn_pieces_on_load_game(
             EntityCursor::System(SystemCursorIcon::Grab)
             on(crate::game::mouse::Dragging::on_add)
             on(crate::game::mouse::Dragging::on_remove)
-            on(super::move_piece)
-            on(super::unselect_on_move_piece)
             on(Animating::on_remove)
             on(super::on_piece_captured)
             on(super::PromotingPiece::on_add)

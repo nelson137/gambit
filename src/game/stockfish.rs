@@ -17,7 +17,7 @@ use crate::game::eval_bar::EvaluationUpdate;
 
 use super::{
     LoadGame,
-    board::{MovePiece, MovePieceCompleted, PieceColor, PiecesMap, Square},
+    board::{MovePiece, MovePieceCompleted, PieceColor, Square},
 };
 
 const STOCKFISH_EXECUTABLE: &[u8] =
@@ -271,7 +271,6 @@ enum SfState {
 fn stockfish_update(
     mut commands: Commands,
     time: Res<Time>,
-    pieces_map: Res<PiecesMap>,
     mut sf_comms: ResMut<SfCommunications>,
     mut response_cursor: Local<usize>,
     mut sleep_timer: Local<Option<Timer>>,
@@ -331,8 +330,7 @@ fn stockfish_update(
                         panic!("Invalid destination square in move from stockfish: {bestmove}")
                     });
 
-                    let piece = pieces_map.at(from_sq);
-                    commands.trigger(MovePiece::new(piece, from_sq, to_sq, None, true));
+                    commands.trigger(MovePiece::new(from_sq, to_sq, None, true));
 
                     break 'is_waiting;
                 }

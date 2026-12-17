@@ -265,7 +265,7 @@ fn finish_promotion_on_press(
     match result {
         PromotionResult::Promote(promo_typ) => {
             // Move the piece
-            commands.trigger(MovePiece::new(entity, from_sq, to_sq, Some(promo_typ), false));
+            commands.trigger(MovePiece::new(from_sq, to_sq, Some(promo_typ), false));
         }
         PromotionResult::Cancel => {
             // Re-parent piece back to its original square
