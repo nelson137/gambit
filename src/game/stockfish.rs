@@ -253,8 +253,9 @@ impl<'a, I: Iterator> Iterator for CursorIterator<'a, I> {
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let item = self.inner.next()?;
         *self.cursor += 1;
-        self.inner.next()
+        Some(item)
     }
 }
 
@@ -468,6 +469,42 @@ fn is_stockfish_to_move(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod iter_responses_from {
+        use super::*;
+
+        #[test]
+        fn continues_after_last_response_of_previous_call() {
+            let mut sf_comms = SfCommunications::default();
+            let mut cursor = 0;
+            sf_comms.push(SfMessage::Response("id name Stockfish 15".to_string()));
+            sf_comms.push(SfMessage::Response("uciok".to_string()));
+            sf_comms.push(SfMessage::Response("readyok".to_string()));
+            // Stop at `uciok`, as a wait for it does
+            sf_comms.iter_responses_from(&mut cursor).find(|&line| line == "uciok");
+
+            let actual: Vec<_> = sf_comms.iter_responses_from(&mut cursor).collect();
+
+            assert_eq!(vec!["readyok"], actual);
+        }
+
+        #[test]
+        fn returns_response_that_arrives_after_call_that_found_none() {
+            // Bug reproduction:
+            // - Wait for a response of Stockfish before it has arrived
+            // - The response arrives
+            // - The response is skipped, so the wait for it never ends
+
+            let mut sf_comms = SfCommunications::default();
+            let mut cursor = 0;
+            assert_eq!(None, sf_comms.iter_responses_from(&mut cursor).next());
+            sf_comms.push(SfMessage::Response("readyok".to_string()));
+
+            let actual: Vec<_> = sf_comms.iter_responses_from(&mut cursor).collect();
+
+            assert_eq!(vec!["readyok"], actual);
+        }
+    }
 
     mod parse_bestmove {
         use super::*;
