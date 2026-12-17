@@ -441,7 +441,7 @@ fn stockfish_move(
     sf_color: Res<StockfishPlayerColor>,
     mut stockfish: ResMut<Stockfish>,
 ) {
-    if board_state.side_to_move() == sf_color.0 {
+    if is_stockfish_to_move(&board_state, sf_color.0) {
         stockfish.extend_cmds([
             SfCommand::Position(board_state.fen()),
             SfCommand::Go,
@@ -453,6 +453,17 @@ fn stockfish_move(
 
 #[cfg(not(feature = "stockfish-player"))]
 fn stockfish_move(_load_game: On<LoadGame>) {}
+
+/// Return whether Stockfish, which plays the given color, is to move in the given board state.
+///
+/// Nobody is to move once the game is over.
+#[cfg(feature = "stockfish-player")]
+fn is_stockfish_to_move(
+    board_state: &crate::game::board::BoardState,
+    sf_color: PieceColor,
+) -> bool {
+    board_state.side_to_move() == sf_color && board_state.game_over().is_none()
+}
 
 #[cfg(test)]
 mod tests {
@@ -533,6 +544,61 @@ mod tests {
         fn rejects_response_without_evaluation() {
             let actual = parse_final_evaluation("Final evaluation");
             assert_eq!(None, actual);
+        }
+    }
+
+    #[cfg(feature = "stockfish-player")]
+    mod is_stockfish_to_move {
+        use crate::game::board::{BoardState, parse_board};
+
+        use super::*;
+
+        #[test]
+        fn true_on_turn_of_stockfish() {
+            let board = parse_board("4k3/8/8/8/8/8/8/R3K3 b - - 0 1").unwrap();
+            let board_state = BoardState::new(board);
+
+            assert!(is_stockfish_to_move(&board_state, PieceColor::BLACK));
+        }
+
+        #[test]
+        fn false_on_turn_of_other_player() {
+            let board = parse_board("4k3/8/8/8/8/8/8/R3K3 w - - 0 1").unwrap();
+            let board_state = BoardState::new(board);
+
+            assert!(!is_stockfish_to_move(&board_state, PieceColor::BLACK));
+        }
+
+        #[test]
+        fn false_when_stockfish_is_checkmated() {
+            // Bug reproduction:
+            // - Checkmate Stockfish
+            // - Stockfish is asked for its move and answers `bestmove (none)`
+            // - The game panics, because the response has no move
+
+            // The queen on `g7` mates the black king.
+            let board = parse_board("7k/6Q1/6K1/8/8/8/8/8 b - - 1 1").unwrap();
+            let board_state = BoardState::new(board);
+
+            assert!(!is_stockfish_to_move(&board_state, PieceColor::BLACK));
+        }
+
+        #[test]
+        fn false_when_stockfish_is_stalemated() {
+            // The queen on `f7` leaves the black king no move.
+            let board = parse_board("7k/5Q2/6K1/8/8/8/8/8 b - - 1 1").unwrap();
+            let board_state = BoardState::new(board);
+
+            assert!(!is_stockfish_to_move(&board_state, PieceColor::BLACK));
+        }
+
+        #[test]
+        fn false_after_fifty_move_draw() {
+            // The halfmove clock has reached 100, which is fifty moves by each player.
+            let board = parse_board("4k3/8/8/8/8/8/R7/4K3 b - - 100 60").unwrap();
+            let board_state = BoardState::new(board);
+
+            assert!(!is_stockfish_to_move(&board_state, PieceColor::BLACK));
         }
     }
 }
