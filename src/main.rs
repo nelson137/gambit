@@ -11,6 +11,9 @@ mod utils;
 
 fn main() {
     App::new()
+        // CLI: parse the arguments before any other plugin is built, so that an invalid argument
+        // and `--help` exit before the app starts and logs
+        .add_plugins(cli::CliPlugin)
         // App
         .add_plugins(
             DefaultPlugins
@@ -34,7 +37,6 @@ fn main() {
         )
         // Game
         .add_plugins(assets::GameAssetsPlugin)
-        .add_plugins(cli::CliPlugin)
         .add_plugins(game::GameLogicPlugin)
         .add_plugins(debug_inspector::DebugInspectorPlugin)
         // Resources
