@@ -13,7 +13,7 @@ use bevy_inspector_egui::bevy_inspector::{
     ui_for_entities_shared_components, ui_for_entity,
 };
 
-use crate::game::stockfish::{SfCommand, SfCommunications, SfMessage, Stockfish};
+use crate::game::stockfish::{SfCommand, SfCommunications, SfMessage, SfProtocol};
 
 use super::split_panel::PaneViewer;
 
@@ -232,7 +232,7 @@ impl<'a> InspectorPaneViewer<'a> {
         });
 
         if let Some(command) = user_command {
-            self.world.resource_mut::<Stockfish>().push_cmd(command);
+            self.world.resource_mut::<SfProtocol>().push_cmd(command);
         }
     }
 }
