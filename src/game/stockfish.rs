@@ -43,6 +43,9 @@ impl Plugin for StockfishPlugin {
     }
 }
 
+// ======================================================================
+// Commands
+
 #[derive(Clone, Debug, PartialEq, Event)]
 #[allow(dead_code)]
 pub enum SfCommand {
@@ -81,6 +84,9 @@ impl SfCommand {
         }
     }
 }
+
+// ======================================================================
+// Process
 
 /// The Stockfish process: the way to send it a command, and the responses that it has sent.
 #[derive(Resource)]
@@ -194,6 +200,9 @@ fn ensure_stockfish_executable() -> PathBuf {
     stockfish_p
 }
 
+// ======================================================================
+// Communications Log
+
 /// The commands that were sent to Stockfish and the responses that it has sent, in order. The debug
 /// inspector shows them.
 #[cfg(feature = "debug-inspector")]
@@ -212,6 +221,9 @@ pub enum SfMessage {
     Command(SfCommand),
     Response(String),
 }
+
+// ======================================================================
+// Protocol
 
 /// The conversation of the game with Stockfish: the commands that are still to be sent, and the
 /// response that the last sent command waits for.
@@ -374,6 +386,29 @@ enum SfOutput {
     Evaluation(f32),
 }
 
+/// Parse the squares of the move in the given `bestmove` response of Stockfish.
+///
+/// Return the square that the move is from and the square that it is to, without the piece type of
+/// a promotion. Return `None` when the response has no move, or when its move does not start with
+/// two squares.
+fn parse_bestmove(response: &str) -> Option<(Square, Square)> {
+    let mov = response.split(' ').nth(1)?;
+    let from_sq = Square::from_str(mov.get(0..2)?).ok()?;
+    let to_sq = Square::from_str(mov.get(2..4)?).ok()?;
+    Some((from_sq, to_sq))
+}
+
+/// Parse the evaluation in the given `Final evaluation` response of Stockfish.
+///
+/// Return the evaluation in pawns, from the side of white. Return `None` when the response has no
+/// evaluation.
+fn parse_final_evaluation(response: &str) -> Option<f32> {
+    response.split_whitespace().nth(2)?.parse().ok()
+}
+
+// ======================================================================
+// Update
+
 fn stockfish_update(
     mut commands: Commands,
     time: Res<Time>,
@@ -410,25 +445,8 @@ fn stockfish_update(
     }
 }
 
-/// Parse the squares of the move in the given `bestmove` response of Stockfish.
-///
-/// Return the square that the move is from and the square that it is to, without the piece type of
-/// a promotion. Return `None` when the response has no move, or when its move does not start with
-/// two squares.
-fn parse_bestmove(response: &str) -> Option<(Square, Square)> {
-    let mov = response.split(' ').nth(1)?;
-    let from_sq = Square::from_str(mov.get(0..2)?).ok()?;
-    let to_sq = Square::from_str(mov.get(2..4)?).ok()?;
-    Some((from_sq, to_sq))
-}
-
-/// Parse the evaluation in the given `Final evaluation` response of Stockfish.
-///
-/// Return the evaluation in pawns, from the side of white. Return `None` when the response has no
-/// evaluation.
-fn parse_final_evaluation(response: &str) -> Option<f32> {
-    response.split_whitespace().nth(2)?.parse().ok()
-}
+// ======================================================================
+// Evaluation
 
 fn update_eval_bar(
     _move_piece_completed: On<MovePieceCompleted>,
@@ -436,6 +454,9 @@ fn update_eval_bar(
 ) {
     protocol.push_cmd(SfCommand::Eval);
 }
+
+// ======================================================================
+// Stockfish Player
 
 #[derive(Resource)]
 struct StockfishPlayerColor(PieceColor);
@@ -484,6 +505,9 @@ fn is_stockfish_to_move(
 ) -> bool {
     board_state.side_to_move() == sf_color && board_state.game_over().is_none()
 }
+
+// ======================================================================
+// Tests
 
 #[cfg(test)]
 mod tests {
