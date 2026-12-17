@@ -18,7 +18,7 @@ use crate::game::eval_bar::EvaluationUpdate;
 
 use super::{
     LoadGame,
-    board::{MovePiece, MovePieceCompleted, PieceColor, Square},
+    board::{BoardState, MovePiece, MovePieceCompleted, PieceColor, Square},
 };
 
 const STOCKFISH_EXECUTABLE: &[u8] =
@@ -448,10 +448,13 @@ fn stockfish_update(
 // ======================================================================
 // Evaluation
 
+/// Ask Stockfish for the evaluation of the position on the board. Run when a move has been made.
 fn update_eval_bar(
     _move_piece_completed: On<MovePieceCompleted>,
+    board_state: Res<BoardState>,
     mut protocol: ResMut<SfProtocol>,
 ) {
+    protocol.push_cmd(SfCommand::Position(board_state.fen()));
     protocol.push_cmd(SfCommand::Eval);
 }
 
@@ -478,7 +481,7 @@ fn set_stockfish_player_color_on_load_game(
 #[cfg(feature = "stockfish-player")]
 fn stockfish_move(
     _move_piece_completed: On<MovePieceCompleted>,
-    board_state: Res<crate::game::board::BoardState>,
+    board_state: Res<BoardState>,
     sf_color: Res<StockfishPlayerColor>,
     mut protocol: ResMut<SfProtocol>,
 ) {
@@ -499,10 +502,7 @@ fn stockfish_move(_load_game: On<LoadGame>) {}
 ///
 /// Nobody is to move once the game is over.
 #[cfg(feature = "stockfish-player")]
-fn is_stockfish_to_move(
-    board_state: &crate::game::board::BoardState,
-    sf_color: PieceColor,
-) -> bool {
+fn is_stockfish_to_move(board_state: &BoardState, sf_color: PieceColor) -> bool {
     board_state.side_to_move() == sf_color && board_state.game_over().is_none()
 }
 
@@ -774,9 +774,48 @@ mod tests {
         }
     }
 
+    mod update_eval_bar {
+        use crate::{
+            game::{board::parse_board, menu::GameMenuLogicPlugin, ui::GameUiPlugin},
+            utils::GameTestPlugin,
+        };
+
+        use super::*;
+
+        #[test]
+        fn sends_position_of_board_before_eval() {
+            // Bug reproduction:
+            // - Make a move
+            // - `eval` is sent to Stockfish without the position of the board
+            // - The eval bar shows the evaluation of the position that Stockfish was sent last, or
+            //   of the start position when it was sent none
+
+            let mut app = App::new();
+            app.add_plugins(GameTestPlugin);
+            app.add_plugins(GameMenuLogicPlugin);
+            app.add_plugins(GameUiPlugin);
+            app.init_resource::<SfProtocol>();
+            app.add_observer(update_eval_bar);
+            app.update();
+            let board = parse_board("4k3/8/8/8/8/8/8/3QK3 w - - 0 1").unwrap();
+            app.world_mut().trigger(LoadGame::in_game(board));
+            app.update();
+
+            app.world_mut().trigger(MovePiece::new(Square::D1, Square::D4, None, false));
+            app.update();
+
+            let mut protocol = app.world_mut().resource_mut::<SfProtocol>();
+            let position = SfCommand::Position("4k3/8/8/8/3Q4/8/8/4K3 b - - 1 1".to_string());
+            assert_eq!(
+                vec![SfOutput::Send(position), SfOutput::Send(SfCommand::Eval)],
+                protocol.advance(),
+            );
+        }
+    }
+
     #[cfg(feature = "stockfish-player")]
     mod is_stockfish_to_move {
-        use crate::game::board::{BoardState, parse_board};
+        use crate::game::board::parse_board;
 
         use super::*;
 

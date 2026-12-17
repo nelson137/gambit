@@ -89,7 +89,6 @@ impl BoardState {
     // State
     //------------------------------
 
-    #[cfg(feature = "stockfish-player")]
     pub fn fen(&self) -> String {
         Fen::from_position(&self.board, EnPassantMode::Legal).to_string()
     }
