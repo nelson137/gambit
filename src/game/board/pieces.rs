@@ -218,7 +218,6 @@ pub(super) fn spawn_pieces_on_load_game(
             EntityCursor::System(SystemCursorIcon::Grab)
             on(crate::game::mouse::Dragging::on_add)
             on(crate::game::mouse::Dragging::on_remove)
-            on(Animating::on_remove)
             on(super::on_piece_captured)
             on(super::PromotingPiece::on_add)
             on(super::PromotingPiece::on_remove)
@@ -267,6 +266,7 @@ pub struct PieceAnimationPlugin;
 impl Plugin for PieceAnimationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<IsPieceAnimationPluginAdded>();
+        app.add_observer(Animating::on_remove);
         app.add_systems(Startup, animation_layer.spawn());
         app.add_systems(Update, animate_pieces);
     }
@@ -386,7 +386,7 @@ impl Animating {
 }
 
 impl Animating {
-    pub(super) fn on_remove(
+    fn on_remove(
         remove: On<Remove<Self>>,
         mut commands: Commands,
         q_animating: Query<&Self>,
@@ -424,5 +424,57 @@ fn animate_pieces(
         let Vec2 { x, y } = animating.from.lerp(animating.to, t);
         node.left = px(x);
         node.top = px(y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::{
+        game::{
+            LoadGame,
+            board::{MovePiece, parse_board},
+            menu::GameMenuLogicPlugin,
+            ui::GameUiPlugin,
+        },
+        utils::GameTestPlugin,
+    };
+
+    use super::*;
+
+    #[test]
+    fn animated_piece_ends_on_destination_tile() {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(GameUiPlugin);
+        app.add_plugins(PieceAnimationPlugin);
+        app.init_resource::<Time>();
+        app.update();
+        let board = parse_board("4k3/8/8/8/8/8/8/3QK3 w - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        let queen = app.world().resource::<PiecesMap>().at(Square::D1);
+        let animation_layer =
+            app.world_mut().query_filtered::<Entity, With<AnimationLayer>>().single(app.world());
+
+        app.world_mut().trigger(MovePiece::new(Square::D1, Square::D8, None, true));
+        app.update();
+
+        // The piece is on the animation layer for as long as it is animated
+        let parent = app.world().entity(queen).get::<ChildOf>().map(ChildOf::parent);
+        assert_eq!(animation_layer.ok(), parent);
+
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
+        app.update();
+
+        let tile = app.world().resource::<TilesMap>().at(Square::D8);
+        let piece = app.world().entity(queen);
+        assert!(!piece.contains::<Animating>());
+        assert_eq!(Some(tile), piece.get::<ChildOf>().map(ChildOf::parent));
+        let node = piece.get::<Node>().unwrap();
+        assert_eq!((px(0.0), px(0.0)), (node.left, node.top));
+        assert_eq!((percent(100.0), percent(100.0)), (node.width, node.height));
     }
 }
