@@ -11,13 +11,14 @@ use crate::{
     utils::text_font,
 };
 
-use super::{PieceColor, PieceMeta, PieceType, Square, Tile, TilesMap};
+use super::{PieceColor, PieceMeta, PieceType, PiecesMap, Square, StartPromotion, Tile, TilesMap};
 
 pub struct PromotionPlugin;
 
 impl Plugin for PromotionPlugin {
     fn build(&self, app: &mut App) {
         // Observers
+        app.add_observer(promote_piece_on_start_promotion);
         app.add_observer(PromotingPiece::on_add);
         app.add_observer(PromotingPiece::on_remove);
         app.add_observer(finish_promotion_on_press);
@@ -154,9 +155,6 @@ impl PromotingPiece {
 
         trace!(?color, %from_sq, %to_sq, "Start promotion");
 
-        // Clear selection & hints
-        commands.trigger(StartPromotion);
-
         // Hide the piece
         *vis = Visibility::Hidden;
 
@@ -197,12 +195,19 @@ impl PromotingPiece {
     }
 }
 
+/// Insert `PromotingPiece` on the pawn that the given promotion moves.
+fn promote_piece_on_start_promotion(
+    start_promotion: On<StartPromotion>,
+    mut commands: Commands,
+    pieces_map: Res<PiecesMap>,
+) {
+    let StartPromotion { from_sq, to_sq } = *start_promotion;
+    commands.entity(pieces_map.at(from_sq)).insert(PromotingPiece::new(from_sq, to_sq));
+}
+
 pub fn is_promoting_piece(q_promo: Query<(), With<PromotingPiece>>) -> bool {
     !q_promo.is_empty()
 }
-
-#[derive(Event)]
-pub struct StartPromotion;
 
 type PromoButtonD<'a> = (&'a ViewVisibility, &'a mut Node);
 

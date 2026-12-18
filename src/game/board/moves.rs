@@ -1,9 +1,9 @@
 use bevy::prelude::*;
 
-use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
+use crate::game::{board::AnimatePiece, game_over::GameOver};
 
 use super::{
-    BoardState, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece, Square, TilesMap,
+    BoardState, ChessBoardExts, PieceColor, PieceMeta, PieceType, PiecesMap, Square, TilesMap,
 };
 
 /// Move the piece on `from_sq` to `to_sq`.
@@ -29,40 +29,112 @@ impl MovePiece {
     }
 }
 
-pub fn move_piece(
+/// Make the given move in the board state, then trigger `MovePieceCompleted` with what the move
+/// did, and `GameOver` when the move ends the game.
+///
+/// Start a promotion instead when the move takes a pawn to the last rank and is given no piece type
+/// to promote to. The board state then stays as it is.
+///
+/// Panic when the move is not legal.
+pub(super) fn move_piece(
     move_piece: On<MovePiece>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    pieces_map: Res<PiecesMap>,
-    board_state: Res<BoardState>,
-    mut q_info: Query<(&mut PieceMeta, &mut ImageNode)>,
+    mut board_state: ResMut<BoardState>,
 ) {
     let MovePiece { from_sq, to_sq, promotion, animate } = *move_piece;
-    let entity = pieces_map.at(from_sq);
-    let Ok((mut meta, mut image)) = q_info.get_mut(entity) else { return };
-    // The type that makes the move. A promotion changes the type of the piece below.
-    let PieceMeta { color, typ } = *meta;
-
-    trace!(?color, ?typ, %from_sq, %to_sq, ?promotion, "Move piece");
-
-    // The move ends the drag of the piece, also when it only starts a promotion
-    commands.entity(entity).remove::<Dragging>();
 
     let description = board_state.describe_move(from_sq, to_sq).unwrap_or_else(|| {
         panic!("Failed to move piece from {from_sq} to {to_sq}: the move is not legal")
     });
+    // A legal move has a piece on the square that it moves from
+    let PieceMeta { color, typ } = board_state.board().get_piece_meta(from_sq).unwrap();
 
-    if let Some(promo_typ) = promotion {
-        // Update the piece type and texture
-        meta.typ = promo_typ;
-        image.image = asset_server.load(meta.asset_path());
-    } else if description.is_promotion {
-        // Start promotion
-        commands.entity(entity).insert(PromotingPiece::new(from_sq, to_sq));
+    trace!(?color, ?typ, %from_sq, %to_sq, ?promotion, "Move piece");
+
+    if promotion.is_none() && description.is_promotion {
+        commands.trigger(StartPromotion { from_sq, to_sq });
         return;
     }
 
-    if let Some(captured) = description.captured_sq.and_then(|sq| pieces_map.get(sq)) {
+    // Update `shakmaty::Chess`, which advances its own move counts
+    board_state.make_board_move(from_sq, to_sq, promotion);
+
+    if let Some(kind) = board_state.game_over() {
+        commands.trigger(GameOver(kind));
+    }
+
+    commands.trigger(MovePieceCompleted {
+        from_sq,
+        to_sq,
+        color,
+        promotion,
+        captured_sq: description.captured_sq,
+        castle_rook_move: description.castle_rook_move,
+        animate,
+    });
+}
+
+/// Start the promotion of the pawn that moves from `from_sq` to `to_sq`.
+#[derive(Event, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartPromotion {
+    pub from_sq: Square,
+    pub to_sq: Square,
+}
+
+/// The move of a piece from `from_sq` to `to_sq` has been made in the board state.
+///
+/// A move that only starts a promotion does not trigger this event. The move that finishes the
+/// promotion does.
+#[derive(Event, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MovePieceCompleted {
+    pub from_sq: Square,
+    pub to_sq: Square,
+    /// The color of the piece that moved.
+    pub color: PieceColor,
+    /// The piece type that the pawn promoted to, when the move is a promotion.
+    pub promotion: Option<PieceType>,
+    /// The square of the piece that the move captured.
+    ///
+    /// The square is `to_sq`, except for an en passant capture. That one took the pawn that is one
+    /// square behind `to_sq`, as seen from the color that moved.
+    pub captured_sq: Option<Square>,
+    /// The squares that the rook moved from and to when the move is a castle, in that order.
+    pub castle_rook_move: Option<(Square, Square)>,
+    /// Whether the piece is animated to `to_sq`.
+    pub animate: bool,
+}
+
+/// Update the pieces on the board for the given completed move.
+///
+/// Move the piece to its square, and with it the rook of a castle. Hide the captured piece, and
+/// change the type of a pawn that promotes.
+pub(super) fn update_pieces_on_move_piece_completed(
+    move_piece_completed: On<MovePieceCompleted>,
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    pieces_map: Res<PiecesMap>,
+    mut q_info: Query<(&mut PieceMeta, &mut ImageNode)>,
+) {
+    let MovePieceCompleted {
+        from_sq,
+        to_sq,
+        promotion,
+        captured_sq,
+        castle_rook_move,
+        animate,
+        ..
+    } = *move_piece_completed;
+    let entity = pieces_map.at(from_sq);
+
+    if let Some(promo_typ) = promotion
+        && let Ok((mut meta, mut image)) = q_info.get_mut(entity)
+    {
+        // Update the piece type and texture
+        meta.typ = promo_typ;
+        image.image = asset_server.load(meta.asset_path());
+    }
+
+    if let Some(captured) = captured_sq.and_then(|sq| pieces_map.get(sq)) {
         if let Ok((&PieceMeta { color, typ }, _)) = q_info.get(captured) {
             trace!(?color, ?typ, "Capture piece");
         }
@@ -78,22 +150,11 @@ pub fn move_piece(
     commands.queue(MoveUiPiece::new(entity, from_sq, to_sq, animate));
 
     // A castle also moves its rook
-    if let Some((rook_from_sq, rook_to_sq)) = description.castle_rook_move {
+    if let Some((rook_from_sq, rook_to_sq)) = castle_rook_move {
         let rook = pieces_map.at(rook_from_sq);
         commands.entity(rook).insert(rook_to_sq);
         commands.queue(MoveUiPiece::new(rook, rook_from_sq, rook_to_sq, true));
     }
-
-    commands.queue(UpdateBoardState::new(from_sq, to_sq, promotion));
-
-    commands.trigger(MovePieceCompleted {
-        from_sq,
-        to_sq,
-        is_promotion: promotion.is_some(),
-        is_capture: description.captured_sq.is_some(),
-        is_castle: description.castle_rook_move.is_some(),
-        color,
-    });
 }
 
 pub struct MoveUiPiece {
@@ -125,54 +186,12 @@ impl Command for MoveUiPiece {
     }
 }
 
-struct UpdateBoardState {
-    from_sq: Square,
-    to_sq: Square,
-    promotion: Option<PieceType>,
-}
-
-impl UpdateBoardState {
-    fn new(from_sq: Square, to_sq: Square, promotion: Option<PieceType>) -> Self {
-        Self { from_sq, to_sq, promotion }
-    }
-}
-
-impl Command for UpdateBoardState {
-    type Out = ();
-
-    fn apply(self, world: &mut World) -> Self::Out {
-        let Self { from_sq, to_sq, promotion } = self;
-        let mut board_state = world.resource_mut::<BoardState>();
-
-        // Update `shakmaty::Chess`, which advances its own move counts
-        board_state.make_board_move(from_sq, to_sq, promotion);
-
-        if let Some(kind) = board_state.game_over() {
-            world.trigger(GameOver(kind));
-        }
-    }
-}
-
-/// The move of a piece from `from_sq` to `to_sq` has been made on the board.
-///
-/// A move that only starts a promotion does not trigger this event. The move that finishes the
-/// promotion does.
-#[derive(Event)]
-pub struct MovePieceCompleted {
-    pub from_sq: Square,
-    pub to_sq: Square,
-    pub is_promotion: bool,
-    pub is_capture: bool,
-    pub is_castle: bool,
-    pub color: PieceColor,
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
         game::{
             LoadGame,
-            board::{GameOverKind, parse_board},
+            board::{GameOverKind, PromotingPiece, parse_board},
             menu::GameMenuLogicPlugin,
             ui::GameUiPlugin,
         },
@@ -191,6 +210,220 @@ mod tests {
         app.world_mut().trigger(LoadGame::in_game(parse_board(fen).unwrap()));
         app.update();
         app
+    }
+
+    mod move_piece {
+        use super::*;
+
+        /// The `MovePieceCompleted` events that are triggered, in order.
+        #[derive(Resource, Default)]
+        struct CompletedMoves(Vec<MovePieceCompleted>);
+
+        /// The `StartPromotion` events that are triggered, in order.
+        #[derive(Resource, Default)]
+        struct StartedPromotions(Vec<StartPromotion>);
+
+        /// Build an app with only the observer of `MovePiece` and the board state of the given FEN.
+        fn build_board_state_app(fen: &str) -> App {
+            let mut app = App::new();
+            app.insert_resource(BoardState::new(parse_board(fen).unwrap()));
+            app.init_resource::<CompletedMoves>();
+            app.init_resource::<StartedPromotions>();
+            app.add_observer(move_piece);
+            app.add_observer(
+                |completed: On<MovePieceCompleted>, mut moves: ResMut<CompletedMoves>| {
+                    moves.0.push(*completed);
+                },
+            );
+            app.add_observer(
+                |start_promotion: On<StartPromotion>, mut promotions: ResMut<StartedPromotions>| {
+                    promotions.0.push(*start_promotion);
+                },
+            );
+            app
+        }
+
+        #[test]
+        fn makes_move_in_board_state() {
+            let mut app = build_board_state_app("4k3/8/8/8/8/8/8/3QK3 w - - 0 1");
+
+            app.world_mut().trigger(MovePiece::new(Square::D1, Square::D8, None, false));
+            app.update();
+
+            let expected = "3Qk3/8/8/8/8/8/8/4K3 b - - 1 1";
+            assert_eq!(expected, app.world().resource::<BoardState>().fen());
+        }
+
+        /// The expected `MovePieceCompleted` event of the white queen's move from `d1` to `d4`,
+        /// which the events of the test cases are based on.
+        const QUIET_MOVE: MovePieceCompleted = MovePieceCompleted {
+            from_sq: Square::D1,
+            to_sq: Square::D4,
+            color: PieceColor::WHITE,
+            promotion: None,
+            captured_sq: None,
+            castle_rook_move: None,
+            animate: false,
+        };
+
+        /// Test cases for the `MovePieceCompleted` event that a move triggers.
+        ///
+        /// Each case holds:
+        ///
+        /// 1. A label.
+        /// 2. The expected event.
+        /// 3. The FEN of the board before the move.
+        /// 4. The move.
+        const CASES: [(&str, MovePieceCompleted, &str, MovePiece); 7] = [
+            (
+                "quiet move",
+                QUIET_MOVE,
+                "4k3/8/8/8/8/8/8/3QK3 w - - 0 1",
+                MovePiece {
+                    from_sq: Square::D1,
+                    to_sq: Square::D4,
+                    promotion: None,
+                    animate: false,
+                },
+            ),
+            (
+                "animated move",
+                MovePieceCompleted { animate: true, ..QUIET_MOVE },
+                "4k3/8/8/8/8/8/8/3QK3 w - - 0 1",
+                MovePiece {
+                    from_sq: Square::D1,
+                    to_sq: Square::D4,
+                    promotion: None,
+                    animate: true,
+                },
+            ),
+            (
+                "move of black",
+                MovePieceCompleted {
+                    from_sq: Square::E8,
+                    to_sq: Square::F7,
+                    color: PieceColor::BLACK,
+                    ..QUIET_MOVE
+                },
+                "4k3/8/8/8/8/8/8/3QK3 b - - 0 1",
+                MovePiece {
+                    from_sq: Square::E8,
+                    to_sq: Square::F7,
+                    promotion: None,
+                    animate: false,
+                },
+            ),
+            (
+                "capture",
+                MovePieceCompleted {
+                    to_sq: Square::D8,
+                    captured_sq: Some(Square::D8),
+                    ..QUIET_MOVE
+                },
+                "3rk3/8/8/8/8/8/8/3QK3 w - - 0 1",
+                MovePiece {
+                    from_sq: Square::D1,
+                    to_sq: Square::D8,
+                    promotion: None,
+                    animate: false,
+                },
+            ),
+            (
+                "en passant",
+                MovePieceCompleted {
+                    from_sq: Square::E5,
+                    to_sq: Square::D6,
+                    captured_sq: Some(Square::D5),
+                    ..QUIET_MOVE
+                },
+                "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",
+                MovePiece {
+                    from_sq: Square::E5,
+                    to_sq: Square::D6,
+                    promotion: None,
+                    animate: false,
+                },
+            ),
+            (
+                "castle",
+                MovePieceCompleted {
+                    from_sq: Square::E1,
+                    to_sq: Square::G1,
+                    castle_rook_move: Some((Square::H1, Square::F1)),
+                    ..QUIET_MOVE
+                },
+                "4k3/8/8/8/8/8/8/4K2R w K - 0 1",
+                MovePiece {
+                    from_sq: Square::E1,
+                    to_sq: Square::G1,
+                    promotion: None,
+                    animate: false,
+                },
+            ),
+            (
+                "promotion",
+                MovePieceCompleted {
+                    from_sq: Square::A7,
+                    to_sq: Square::A8,
+                    promotion: Some(PieceType::QUEEN),
+                    ..QUIET_MOVE
+                },
+                "8/P7/8/8/8/8/8/k6K w - - 0 1",
+                MovePiece {
+                    from_sq: Square::A7,
+                    to_sq: Square::A8,
+                    promotion: Some(PieceType::QUEEN),
+                    animate: false,
+                },
+            ),
+        ];
+
+        #[test]
+        fn completes_move_with_what_it_did() {
+            for (label, expected, fen, mov) in CASES {
+                let mut app = build_board_state_app(fen);
+
+                app.world_mut().trigger(mov);
+                app.update();
+
+                let completed_moves = &app.world().resource::<CompletedMoves>().0;
+                assert_eq!(&vec![expected], completed_moves, "case: {label}");
+            }
+        }
+
+        #[test]
+        fn pawn_move_to_last_rank_without_piece_type_starts_promotion() {
+            let mut app = build_board_state_app("8/P7/8/8/8/8/8/k6K w - - 0 1");
+
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, None, false));
+            app.update();
+
+            let expected = vec![StartPromotion { from_sq: Square::A7, to_sq: Square::A8 }];
+            assert_eq!(expected, app.world().resource::<StartedPromotions>().0);
+        }
+
+        #[test]
+        fn move_that_starts_promotion_is_not_made() {
+            let fen = "8/P7/8/8/8/8/8/k6K w - - 0 1";
+            let mut app = build_board_state_app(fen);
+
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, None, false));
+            app.update();
+
+            assert_eq!(fen, app.world().resource::<BoardState>().fen());
+            assert!(app.world().resource::<CompletedMoves>().0.is_empty());
+        }
+
+        #[test]
+        fn move_with_piece_type_starts_no_promotion() {
+            let mut app = build_board_state_app("8/P7/8/8/8/8/8/k6K w - - 0 1");
+            let promotion = Some(PieceType::QUEEN);
+
+            app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, promotion, false));
+            app.update();
+
+            assert!(app.world().resource::<StartedPromotions>().0.is_empty());
+        }
     }
 
     #[test]

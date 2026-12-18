@@ -196,6 +196,9 @@ fn handle_mouse_selection_events(
                 *selection_state = SelectionState::Selected(square);
             }
             SelectionStateAction::Move { from_sq, to_sq, animate } => {
+                // The move ends the drag of the piece, also when it only starts a promotion
+                let piece = pieces_map.at(from_sq);
+                commands.entity(piece).remove::<Dragging>();
                 commands.trigger(MovePiece::new(from_sq, to_sq, None, animate));
                 // Set state to Unselected
                 *selection_state = SelectionState::Unselected;
@@ -951,6 +954,20 @@ mod tests {
         app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A3));
         app.update();
         app.assert_piece_has_dragging(Square::A3);
+    }
+
+    #[test]
+    fn dragging_removed_on_move_by_drag() {
+        let mut app = build_app();
+        app.world_mut().write_message(MouseSelectionEvent::MouseDown(Square::A2));
+        app.update();
+        app.assert_piece_has_dragging(Square::A2);
+
+        app.world_mut().write_message(MouseSelectionEvent::MouseUp(Some(Square::A3)));
+        app.update();
+
+        let pawn = app.pieces_map().at(Square::A3);
+        assert_eq!(None, app.world().entity(pawn).get::<Dragging>());
     }
 
     #[test]

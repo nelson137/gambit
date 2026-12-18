@@ -31,11 +31,11 @@ impl PlayGameAudio {
     ) {
         commands.trigger(if board_state.board().is_check() {
             PlayGameAudio::MoveCheck
-        } else if move_piece_completed.is_promotion {
+        } else if move_piece_completed.promotion.is_some() {
             PlayGameAudio::Promote
-        } else if move_piece_completed.is_capture {
+        } else if move_piece_completed.captured_sq.is_some() {
             PlayGameAudio::Capture
-        } else if move_piece_completed.is_castle {
+        } else if move_piece_completed.castle_rook_move.is_some() {
             PlayGameAudio::Castle
         } else {
             match move_piece_completed.color {
