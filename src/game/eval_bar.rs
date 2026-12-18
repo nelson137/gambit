@@ -1,13 +1,18 @@
 use bevy::prelude::*;
 
-use crate::game::consts::{CAPTURES_PANEL_HEIGHT, MIN_BOARD_SIZE};
+use crate::game::{
+    consts::{CAPTURES_PANEL_HEIGHT, MIN_BOARD_SIZE},
+    stockfish::StockfishEvaluation,
+};
 
 pub struct EvaluationBarPlugin;
 
 impl Plugin for EvaluationBarPlugin {
     fn build(&self, app: &mut App) {
         // Messages
-        app.add_message::<EvaluationUpdate>();
+        // `StockfishPlugin` registers its evaluation too. Registering it here as well lets the eval
+        // bar run in an app without that plugin.
+        app.add_message::<StockfishEvaluation>();
         // Systems
         app.add_systems(Update, update_eval_bar);
     }
@@ -15,9 +20,6 @@ impl Plugin for EvaluationBarPlugin {
 
 #[derive(Component, Clone, Default)]
 pub struct EvaluationBar;
-
-#[derive(Message)]
-pub struct EvaluationUpdate(pub f32);
 
 pub fn eval_bar_spacer_top() -> impl Scene {
     bsn! {
@@ -64,7 +66,7 @@ pub fn eval_bar() -> impl Scene {
 }
 
 pub fn update_eval_bar(
-    mut reader: MessageReader<EvaluationUpdate>,
+    mut reader: MessageReader<StockfishEvaluation>,
     mut q_bar: Query<&mut Node, With<EvaluationBar>>,
 ) {
     let Ok(mut bar_node) = q_bar.single_mut() else { return };
@@ -86,7 +88,7 @@ mod tests {
         app.add_plugins(EvaluationBarPlugin);
         let bar = app.world_mut().spawn((EvaluationBar, Node::default())).id();
 
-        app.world_mut().write_message(EvaluationUpdate(f32::INFINITY));
+        app.world_mut().write_message(StockfishEvaluation(f32::INFINITY));
         app.update();
 
         assert_eq!(percent(100.0), app.world().entity(bar).get::<Node>().unwrap().height);
@@ -98,7 +100,7 @@ mod tests {
         app.add_plugins(EvaluationBarPlugin);
         let bar = app.world_mut().spawn((EvaluationBar, Node::default())).id();
 
-        app.world_mut().write_message(EvaluationUpdate(f32::NEG_INFINITY));
+        app.world_mut().write_message(StockfishEvaluation(f32::NEG_INFINITY));
         app.update();
 
         assert_eq!(percent(0.0), app.world().entity(bar).get::<Node>().unwrap().height);

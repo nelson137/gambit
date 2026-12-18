@@ -13,8 +13,6 @@ use bevy::{prelude::*, tasks::IoTaskPool};
 use crossbeam_channel::{Receiver, TryRecvError, unbounded};
 use shakmaty::Position as _;
 
-use crate::game::eval_bar::EvaluationUpdate;
-
 use super::{
     LoadGame,
     board::{BoardState, MovePiece, MovePieceCompleted, PieceColor, Square},
@@ -35,6 +33,8 @@ impl Plugin for StockfishPlugin {
         app.init_resource::<SfCommunications>();
         app.init_resource::<SfProtocol>();
         app.init_resource::<StockfishPlayerColor>();
+        // Messages
+        app.add_message::<StockfishEvaluation>();
         // Observers
         app.add_observer(analyze_position_on_move_piece_completed);
         app.add_observer(set_stockfish_player_color_on_load_game);
@@ -403,12 +403,17 @@ fn parse_info_score(response: &str) -> Option<f32> {
 // ======================================================================
 // Update
 
+/// An evaluation by Stockfish of the position on the board, in pawns from the side of white. The
+/// evaluation of a forced mate is infinite.
+#[derive(Message)]
+pub struct StockfishEvaluation(pub f32);
+
 fn stockfish_update(
     mut commands: Commands,
     #[cfg(feature = "debug-inspector")] mut sf_comms: ResMut<SfCommunications>,
     mut stockfish: ResMut<Stockfish>,
     mut protocol: ResMut<SfProtocol>,
-    mut eval_bar_writer: MessageWriter<EvaluationUpdate>,
+    mut evaluation_writer: MessageWriter<StockfishEvaluation>,
 ) {
     let responses: Vec<_> = stockfish.iter_responses().collect();
 
@@ -428,7 +433,7 @@ fn stockfish_update(
                 commands.trigger(MovePiece::new(from_sq, to_sq, None, true));
             }
             SfOutput::Evaluation(value) => {
-                eval_bar_writer.write(EvaluationUpdate(value));
+                evaluation_writer.write(StockfishEvaluation(value));
             }
         }
     }
@@ -496,6 +501,18 @@ fn is_stockfish_to_move(board_state: &BoardState, sf_color: PieceColor) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod stockfish_plugin {
+        use super::*;
+
+        #[test]
+        fn registers_evaluation_message() {
+            let mut app = App::new();
+            app.add_plugins(StockfishPlugin);
+
+            assert!(app.world().contains_resource::<Messages<StockfishEvaluation>>());
+        }
+    }
 
     mod sf_protocol {
         use super::*;
