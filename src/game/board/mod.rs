@@ -47,7 +47,7 @@ impl Plugin for BoardPlugin {
         app.add_observer(ShowDrawIcons::handle);
         app.add_observer(hide_end_game_icons_on_load_game);
         // Systems
-        app.add_systems(Startup, (promoters.spawn(), end_game_icons));
+        app.add_systems(Startup, end_game_icons);
         app.add_systems(PostUpdate, end_game_icon_size.before(UiSystems::Layout));
     }
 }

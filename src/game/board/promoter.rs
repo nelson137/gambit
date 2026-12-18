@@ -18,8 +18,11 @@ pub struct PromotionPlugin;
 impl Plugin for PromotionPlugin {
     fn build(&self, app: &mut App) {
         // Observers
+        app.add_observer(PromotingPiece::on_add);
+        app.add_observer(PromotingPiece::on_remove);
         app.add_observer(finish_promotion_on_press);
         // Systems
+        app.add_systems(Startup, promoters.spawn());
         app.add_systems(Update, promotion_ui_sizes);
     }
 }
@@ -41,7 +44,7 @@ const CANCEL_BUTTON_BG_COLOR: Color =
 const CANCEL_BUTTON_FG_COLOR: Color =
     Color::srgb(0x8b as f32 / 255.0, 0x89 as f32 / 255.0, 0x87 as f32 / 255.0);
 
-pub fn promoters() -> impl SceneList {
+fn promoters() -> impl SceneList {
     bsn_list! {
         @promoter(PieceColor::WHITE)
         --
@@ -132,7 +135,7 @@ impl PromotingPiece {
 }
 
 impl PromotingPiece {
-    pub(super) fn on_add(
+    fn on_add(
         add: On<Add<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
@@ -166,7 +169,7 @@ impl PromotingPiece {
         }
     }
 
-    pub(super) fn on_remove(
+    fn on_remove(
         remove: On<Remove<Self>>,
         mut override_cursor: ResMut<OverrideCursor>,
         q_promoting: Query<&Self>,
@@ -271,5 +274,81 @@ fn finish_promotion_on_press(
             // Re-parent piece back to its original square
             commands.entity(tiles_map.at(from_sq)).add_children(&[entity]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        game::{
+            LoadGame,
+            board::{PiecesMap, parse_board},
+            menu::GameMenuLogicPlugin,
+            ui::GameUiPlugin,
+        },
+        utils::GameTestPlugin,
+    };
+
+    use super::*;
+
+    #[test]
+    fn start_of_promotion_hides_piece_and_shows_promoter_of_its_color() {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+
+        app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, None, false));
+        app.update();
+
+        assert_eq!(Some(&Visibility::Hidden), app.world().entity(pawn).get::<Visibility>());
+        let tile = app.world().resource::<TilesMap>().at(Square::A8);
+        let mut q_promoters =
+            app.world_mut().query::<(&PromotionUi, &Visibility, Option<&ChildOf>)>();
+        let promoters: Vec<_> = q_promoters
+            .iter(app.world())
+            .map(|(promoter, vis, child_of)| (promoter.0, *vis, child_of.map(ChildOf::parent)))
+            .collect();
+        // The promoter of the other color has not been shown, so it is on no tile
+        let expected = [
+            (PieceColor::WHITE, Visibility::Visible, Some(tile)),
+            (PieceColor::BLACK, Visibility::Hidden, None),
+        ];
+        assert_eq!(expected.len(), promoters.len());
+        for promoter in expected {
+            assert!(promoters.contains(&promoter), "{promoter:?} is not in {promoters:?}");
+        }
+        let expected_cursor = Some(EntityCursor::System(SystemCursorIcon::Default));
+        assert_eq!(expected_cursor, app.world().resource::<OverrideCursor>().0);
+    }
+
+    #[test]
+    fn end_of_promotion_shows_piece_and_hides_promoter() {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        let board = parse_board("8/P7/8/8/8/8/8/k6K w - - 0 1").unwrap();
+        app.world_mut().trigger(LoadGame::in_game(board));
+        app.update();
+        let pawn = app.world().resource::<PiecesMap>().at(Square::A7);
+        app.world_mut().trigger(MovePiece::new(Square::A7, Square::A8, None, false));
+        app.update();
+
+        app.world_mut().entity_mut(pawn).remove::<PromotingPiece>();
+        app.update();
+
+        assert_eq!(Some(&Visibility::Visible), app.world().entity(pawn).get::<Visibility>());
+        let mut q_promoters = app.world_mut().query::<(&PromotionUi, &Visibility)>();
+        for (promoter, vis) in q_promoters.iter(app.world()) {
+            assert_eq!(Visibility::Hidden, *vis, "promoter of {}", promoter.0);
+        }
+        assert_eq!(None, app.world().resource::<OverrideCursor>().0);
     }
 }

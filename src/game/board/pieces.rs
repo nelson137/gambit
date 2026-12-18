@@ -217,8 +217,6 @@ pub(super) fn spawn_pieces_on_load_game(
             }
             EntityCursor::System(SystemCursorIcon::Grab)
             on(super::on_piece_captured)
-            on(super::PromotingPiece::on_add)
-            on(super::PromotingPiece::on_remove)
         });
     }
 }
