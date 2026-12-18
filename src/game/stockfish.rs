@@ -236,8 +236,6 @@ pub enum SfMessage {
 pub struct SfProtocol {
     state: SfState,
     command_queue: VecDeque<SfCommand>,
-    /// The responses of Stockfish that no wait has read, in the order that they arrived.
-    responses: VecDeque<String>,
     /// The evaluation of the position by the search in progress, as of the last response with a
     /// score that was read. It is in pawns from the side of white, and infinite for a forced mate.
     search_evaluation: Option<f32>,
@@ -253,32 +251,33 @@ impl SfProtocol {
         self.command_queue.extend(commands);
     }
 
-    /// Take the given responses of Stockfish, in the order that they arrived.
-    fn receive(&mut self, responses: impl IntoIterator<Item = String>) {
-        self.responses.extend(responses);
-    }
-
-    /// Continue the conversation, and return what the game does for it, in order.
+    /// Continue the conversation with the given responses of Stockfish, and return what the game
+    /// does for it, in order. The responses are the ones that have arrived since the last call, in
+    /// the order that they arrived.
     ///
-    /// End the wait for a response once the response is among the received ones, and return what it
+    /// End the wait for a response once the response is among the given ones, and return what it
     /// holds. Then send the next commands, up to the first that Stockfish answers. Do nothing while
-    /// the response has not been received.
+    /// the response has not arrived.
     ///
     /// The end of a search returns the evaluation of the position, and then the best move when the
     /// search was sent to make it.
-    fn advance(&mut self) -> Vec<SfOutput> {
+    ///
+    /// Only the wait that is in progress reads the given responses. A response that arrives while
+    /// the conversation waits for none, or after the response that ends the wait, is dropped: it
+    /// arrived before any later command was sent, so it answers none of them.
+    fn advance(&mut self, responses: &[String]) -> Vec<SfOutput> {
         let mut outputs = Vec::new();
 
         if self.state != SfState::Idle {
-            let Some(response) = self.read_responses() else { return outputs };
-            trace!(response = response.as_str(), "Stockfish");
+            let Some(response) = self.read_responses(responses) else { return outputs };
+            trace!(response, "Stockfish");
 
             if let SfState::WaitingFinishSearch { play_best_move, .. } = self.state {
                 if let Some(evaluation) = self.search_evaluation.take() {
                     outputs.push(SfOutput::Evaluation(evaluation));
                 }
                 if play_best_move {
-                    let (from_sq, to_sq) = parse_bestmove(&response).unwrap_or_else(|| {
+                    let (from_sq, to_sq) = parse_bestmove(response).unwrap_or_else(|| {
                         panic!("Invalid `bestmove` response from Stockfish: {response}")
                     });
                     outputs.push(SfOutput::BestMove { from_sq, to_sq });
@@ -313,18 +312,17 @@ impl SfProtocol {
         outputs
     }
 
-    /// Read the received responses in order, up to the one that the state waits for, and return
-    /// that response. Read all of them and return `None` when it is not among them.
+    /// Read the given responses in order, up to the one that the state waits for, and return that
+    /// response. Read all of them and return `None` when it is not among them.
     ///
-    /// A response that is read is removed. During a search, a response with a score sets the
-    /// evaluation of the search.
-    fn read_responses(&mut self) -> Option<String> {
-        while let Some(response) = self.responses.pop_front() {
-            if self.state.awaits(&response) {
+    /// During a search, a response with a score sets the evaluation of the search.
+    fn read_responses<'a>(&mut self, responses: &'a [String]) -> Option<&'a str> {
+        for response in responses {
+            if self.state.awaits(response) {
                 return Some(response);
             }
             if let SfState::WaitingFinishSearch { side_to_move, .. } = self.state
-                && let Some(score) = parse_info_score(&response)
+                && let Some(score) = parse_info_score(response)
             {
                 self.search_evaluation = Some(side_to_move.fold_wb(score, -score));
             }
@@ -413,11 +411,13 @@ fn stockfish_update(
     mut eval_bar_writer: MessageWriter<EvaluationUpdate>,
 ) {
     let responses: Vec<_> = stockfish.iter_responses().collect();
-    #[cfg(feature = "debug-inspector")]
-    sf_comms.extend(responses.iter().cloned().map(SfMessage::Response));
-    protocol.receive(responses);
 
-    for output in protocol.advance() {
+    let outputs = protocol.advance(&responses);
+
+    #[cfg(feature = "debug-inspector")]
+    sf_comms.extend(responses.into_iter().map(SfMessage::Response));
+
+    for output in outputs {
         match output {
             SfOutput::Send(command) => {
                 #[cfg(feature = "debug-inspector")]
@@ -504,7 +504,7 @@ mod tests {
         fn sends_nothing_without_commands() {
             let mut protocol = SfProtocol::default();
 
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&[]));
         }
 
         #[test]
@@ -521,7 +521,7 @@ mod tests {
                 SfOutput::Send(SfCommand::Position("8/8/8/8/8/8/8/8 w - - 0 1".into())),
                 SfOutput::Send(go),
             ];
-            assert_eq!(expected, protocol.advance());
+            assert_eq!(expected, protocol.advance(&[]));
         }
 
         #[test]
@@ -529,21 +529,21 @@ mod tests {
             let mut protocol = SfProtocol::default();
             protocol.extend_cmds([SfCommand::Uci, SfCommand::UciNewGame]);
 
-            assert_eq!(vec![SfOutput::Send(SfCommand::Uci)], protocol.advance());
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
+            assert_eq!(vec![SfOutput::Send(SfCommand::Uci)], protocol.advance(&[]));
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&[]));
         }
 
         #[test]
         fn continues_sending_after_awaited_response() {
             let mut protocol = SfProtocol::default();
             protocol.extend_cmds([SfCommand::Uci, SfCommand::UciNewGame, SfCommand::IsReady]);
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive(["id name Stockfish 15".to_string(), "uciok".to_string()]);
+            let responses = ["id name Stockfish 15".to_string(), "uciok".to_string()];
 
             let expected =
                 vec![SfOutput::Send(SfCommand::UciNewGame), SfOutput::Send(SfCommand::IsReady)];
-            assert_eq!(expected, protocol.advance());
+            assert_eq!(expected, protocol.advance(&responses));
         }
 
         #[test]
@@ -571,13 +571,12 @@ mod tests {
             for (case, command, other_response, response) in cases {
                 let mut protocol = SfProtocol::default();
                 protocol.extend_cmds([command, SfCommand::UciNewGame]);
-                protocol.advance();
+                protocol.advance(&[]);
 
-                protocol.receive([other_response.to_string()]);
-                assert_eq!(Vec::<SfOutput>::new(), protocol.advance(), "case: {case}");
+                let outputs = protocol.advance(&[other_response.to_string()]);
+                assert_eq!(Vec::<SfOutput>::new(), outputs, "case: {case}");
 
-                protocol.receive([response.to_string()]);
-                let outputs = protocol.advance();
+                let outputs = protocol.advance(&[response.to_string()]);
                 let expected = SfOutput::Send(SfCommand::UciNewGame);
                 assert_eq!(Some(&expected), outputs.last(), "case: {case}");
             }
@@ -592,12 +591,52 @@ mod tests {
 
             let mut protocol = SfProtocol::default();
             protocol.extend_cmds([SfCommand::IsReady, SfCommand::UciNewGame]);
-            protocol.advance();
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
+            protocol.advance(&[]);
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&[]));
 
-            protocol.receive(["readyok".to_string()]);
+            let outputs = protocol.advance(&["readyok".to_string()]);
 
-            assert_eq!(vec![SfOutput::Send(SfCommand::UciNewGame)], protocol.advance());
+            assert_eq!(vec![SfOutput::Send(SfCommand::UciNewGame)], outputs);
+        }
+
+        #[test]
+        fn drops_response_that_arrives_while_idle() {
+            // Bug reproduction:
+            // - Send `go` through the debug inspector, which waits for no response
+            // - The responses of that search arrive
+            // - Make a move
+            // - The search of the game ends at once, with the evaluation and the best move of the
+            //   search of the debug inspector
+
+            let mut protocol = SfProtocol::default();
+            let responses = [
+                "info depth 20 score cp 510 pv a2a4 a7a5".to_string(),
+                "bestmove a2a4 ponder a7a5".to_string(),
+            ];
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&responses));
+
+            let go =
+                SfCommand::Go { depth: 1, side_to_move: PieceColor::WHITE, play_best_move: true };
+            protocol.push_cmd(go.clone());
+            assert_eq!(vec![SfOutput::Send(go)], protocol.advance(&[]));
+
+            // The search of the game has no response yet.
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&[]));
+        }
+
+        #[test]
+        fn drops_response_that_arrives_after_awaited_response() {
+            let mut protocol = SfProtocol::default();
+            let go =
+                SfCommand::Go { depth: 1, side_to_move: PieceColor::WHITE, play_best_move: true };
+            protocol.extend_cmds([SfCommand::IsReady, go.clone()]);
+            protocol.advance(&[]);
+
+            // The best move arrived before the search was sent, so it does not answer the search.
+            let responses = ["readyok".to_string(), "bestmove a2a4 ponder a7a5".to_string()];
+            assert_eq!(vec![SfOutput::Send(go)], protocol.advance(&responses));
+
+            assert_eq!(Vec::<SfOutput>::new(), protocol.advance(&[]));
         }
 
         #[test]
@@ -608,14 +647,14 @@ mod tests {
                 side_to_move: PieceColor::WHITE,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive([
+            let responses = [
                 "info depth 15 score cp 43 pv e2e4 c7c5".to_string(),
                 "bestmove e2e4 ponder c7c5".to_string(),
-            ]);
+            ];
 
-            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance(&responses));
         }
 
         #[test]
@@ -626,15 +665,15 @@ mod tests {
                 side_to_move: PieceColor::WHITE,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive([
+            let responses = [
                 "info depth 14 score cp 30 pv d2d4 d7d5".to_string(),
                 "info depth 15 score cp 43 pv e2e4 c7c5".to_string(),
                 "bestmove e2e4 ponder c7c5".to_string(),
-            ]);
+            ];
 
-            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance(&responses));
         }
 
         #[test]
@@ -650,15 +689,15 @@ mod tests {
                 side_to_move: PieceColor::BLACK,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
             // Stockfish scores a position from the side that is to move.
-            protocol.receive([
+            let responses = [
                 "info depth 15 score cp 768 pv e6d5 f2f3".to_string(),
                 "bestmove e6d5 ponder f2f3".to_string(),
-            ]);
+            ];
 
-            assert_eq!(vec![SfOutput::Evaluation(-7.68)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(-7.68)], protocol.advance(&responses));
         }
 
         #[test]
@@ -675,14 +714,12 @@ mod tests {
                 side_to_move: PieceColor::WHITE,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive([
-                "info depth 15 score mate 1 pv d5e6".to_string(),
-                "bestmove d5e6".to_string(),
-            ]);
+            let responses =
+                ["info depth 15 score mate 1 pv d5e6".to_string(), "bestmove d5e6".to_string()];
 
-            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance(&responses));
         }
 
         #[test]
@@ -693,13 +730,13 @@ mod tests {
                 side_to_move: PieceColor::WHITE,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive(["info depth 15 score cp 43 pv e2e4 c7c5".to_string()]);
-            assert_eq!(Vec::<SfOutput>::new(), protocol.advance());
-            protocol.receive(["bestmove e2e4 ponder c7c5".to_string()]);
+            let outputs = protocol.advance(&["info depth 15 score cp 43 pv e2e4 c7c5".to_string()]);
+            assert_eq!(Vec::<SfOutput>::new(), outputs);
+            let outputs = protocol.advance(&["bestmove e2e4 ponder c7c5".to_string()]);
 
-            assert_eq!(vec![SfOutput::Evaluation(0.43)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(0.43)], outputs);
         }
 
         #[test]
@@ -710,13 +747,13 @@ mod tests {
                 side_to_move: PieceColor::BLACK,
                 play_best_move: false,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
             // Black is checkmated.
-            protocol
-                .receive(["info depth 0 score mate 0".to_string(), "bestmove (none)".to_string()]);
+            let responses =
+                ["info depth 0 score mate 0".to_string(), "bestmove (none)".to_string()];
 
-            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance());
+            assert_eq!(vec![SfOutput::Evaluation(f32::INFINITY)], protocol.advance(&responses));
         }
 
         #[test]
@@ -727,18 +764,18 @@ mod tests {
                 side_to_move: PieceColor::BLACK,
                 play_best_move: true,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive([
+            let responses = [
                 "info depth 15 score cp -31 pv e7e5 g1f3".to_string(),
                 "bestmove e7e5 ponder g1f3".to_string(),
-            ]);
+            ];
 
             let expected = vec![
                 SfOutput::Evaluation(0.31),
                 SfOutput::BestMove { from_sq: Square::E7, to_sq: Square::E5 },
             ];
-            assert_eq!(expected, protocol.advance());
+            assert_eq!(expected, protocol.advance(&responses));
         }
 
         #[test]
@@ -750,11 +787,9 @@ mod tests {
                 side_to_move: PieceColor::BLACK,
                 play_best_move: true,
             });
-            protocol.advance();
+            protocol.advance(&[]);
 
-            protocol.receive(["bestmove (none)".to_string()]);
-
-            protocol.advance();
+            protocol.advance(&["bestmove (none)".to_string()]);
         }
     }
 
@@ -904,7 +939,7 @@ mod tests {
                     play_best_move: false,
                 }),
             ];
-            assert_eq!(expected, protocol.advance());
+            assert_eq!(expected, protocol.advance(&[]));
         }
 
         #[cfg(feature = "stockfish-player")]
