@@ -5,7 +5,7 @@ use shakmaty::{Chess, Position as _};
 
 use crate::game::board::{PieceColor, PieceType};
 
-use super::{BoardPlugin, BoardState, PieceMeta};
+use super::{BoardPlugin, BoardState};
 
 #[derive(Debug)]
 pub struct CapturePlugin;
@@ -148,16 +148,6 @@ pub struct PieceCaptureState {
 /// changed.
 fn sync_capture_state(board_state: Res<BoardState>, mut capture_state: ResMut<CaptureState>) {
     capture_state.set_if_neq(CaptureState::from_board(board_state.board()));
-}
-
-#[derive(EntityEvent)]
-pub struct Captured(pub Entity);
-
-pub fn on_piece_captured(captured: On<Captured>, mut q_data: Query<(&PieceMeta, &mut Visibility)>) {
-    let Ok((&PieceMeta { color, typ }, mut vis)) = q_data.get_mut(captured.0) else { return };
-    trace!(?color, ?typ, "Capture piece");
-
-    *vis = Visibility::Hidden;
 }
 
 #[cfg(test)]

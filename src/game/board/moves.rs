@@ -3,8 +3,7 @@ use bevy::prelude::*;
 use crate::game::{board::AnimatePiece, game_over::GameOver, mouse::Dragging};
 
 use super::{
-    BoardState, Captured, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece, Square,
-    TilesMap,
+    BoardState, PieceColor, PieceMeta, PieceType, PiecesMap, PromotingPiece, Square, TilesMap,
 };
 
 /// Move the piece on `from_sq` to `to_sq`.
@@ -64,10 +63,12 @@ pub fn move_piece(
     }
 
     if let Some(captured) = description.captured_sq.and_then(|sq| pieces_map.get(sq)) {
-        // A captured piece has no square. Remove its square before the piece that moves gets one,
-        // because the pieces map holds one piece per square.
-        commands.entity(captured).remove::<Square>();
-        commands.trigger(Captured(captured));
+        if let Ok((&PieceMeta { color, typ }, _)) = q_info.get(captured) {
+            trace!(?color, ?typ, "Capture piece");
+        }
+        // A captured piece is hidden and has no square. Remove its square before the piece that
+        // moves gets one, because the pieces map holds one piece per square.
+        commands.entity(captured).remove::<Square>().insert(Visibility::Hidden);
     }
 
     // Move the piece to its square, which the pieces map follows

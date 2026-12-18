@@ -216,7 +216,6 @@ pub(super) fn spawn_pieces_on_load_game(
                 height: percent(100.0),
             }
             EntityCursor::System(SystemCursorIcon::Grab)
-            on(super::on_piece_captured)
         });
     }
 }
