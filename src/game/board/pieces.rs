@@ -216,8 +216,6 @@ pub(super) fn spawn_pieces_on_load_game(
                 height: percent(100.0),
             }
             EntityCursor::System(SystemCursorIcon::Grab)
-            on(crate::game::mouse::Dragging::on_add)
-            on(crate::game::mouse::Dragging::on_remove)
             on(super::on_piece_captured)
             on(super::PromotingPiece::on_add)
             on(super::PromotingPiece::on_remove)

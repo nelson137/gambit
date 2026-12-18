@@ -79,7 +79,7 @@ pub struct Dragging {
 }
 
 impl Dragging {
-    pub fn on_add(
+    pub(super) fn on_add(
         add: On<Add<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
@@ -91,7 +91,7 @@ impl Dragging {
         commands.entity(*drag_container).add_child(add.entity);
     }
 
-    pub fn on_remove(
+    pub(super) fn on_remove(
         remove: On<Remove<Self>>,
         mut commands: Commands,
         mut override_cursor: ResMut<OverrideCursor>,
@@ -112,7 +112,56 @@ pub(super) fn is_dragging_piece(q_dragging: Query<(), With<Dragging>>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::{
+        game::{LoadGame, board::PiecesMap, menu::GameMenuLogicPlugin, ui::GameUiPlugin},
+        utils::GameTestPlugin,
+    };
+
     use super::*;
+
+    #[test]
+    fn start_of_drag_moves_piece_into_drag_container() {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        app.world_mut().trigger(LoadGame::in_game_default());
+        app.update();
+        let pawn = app.world().resource::<PiecesMap>().at(Square::E2);
+
+        app.world_mut().entity_mut(pawn).insert(Dragging { original_square: Square::E2 });
+        app.update();
+
+        let drag_container =
+            app.world_mut().query_filtered::<Entity, With<DragContainer>>().single(app.world());
+        let parent = app.world().entity(pawn).get::<ChildOf>().map(ChildOf::parent);
+        assert_eq!(drag_container.ok(), parent);
+        let expected_cursor = Some(EntityCursor::System(SystemCursorIcon::Grabbing));
+        assert_eq!(expected_cursor, app.world().resource::<OverrideCursor>().0);
+    }
+
+    #[test]
+    fn end_of_drag_moves_piece_onto_original_tile() {
+        let mut app = App::new();
+        app.add_plugins(GameTestPlugin);
+        app.add_plugins(GameMenuLogicPlugin);
+        app.add_plugins(GameUiPlugin);
+        app.update();
+        app.world_mut().trigger(LoadGame::in_game_default());
+        app.update();
+        let pawn = app.world().resource::<PiecesMap>().at(Square::E2);
+        app.world_mut().entity_mut(pawn).insert(Dragging { original_square: Square::E2 });
+        app.update();
+
+        app.world_mut().entity_mut(pawn).remove::<Dragging>();
+        app.update();
+
+        let tile = app.world().resource::<TilesMap>().at(Square::E2);
+        let parent = app.world().entity(pawn).get::<ChildOf>().map(ChildOf::parent);
+        assert_eq!(Some(tile), parent);
+        assert_eq!(None, app.world().resource::<OverrideCursor>().0);
+    }
 
     #[test]
     fn sends_mouse_up_with_square_on_release_on_the_board() {

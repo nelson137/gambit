@@ -12,7 +12,15 @@ pub struct MouseUiPlugin;
 
 impl Plugin for MouseUiPlugin {
     fn build(&self, app: &mut App) {
+        // Observers
+        app.add_observer(Dragging::on_add);
+        app.add_observer(Dragging::on_remove);
+        // Systems
         app.add_systems(Startup, drag_container.spawn());
+        app.add_systems(
+            PreUpdate,
+            update_drag_container.run_if(in_state(MenuState::Game)).run_if(mouse_is_in_world),
+        );
     }
 }
 
@@ -36,10 +44,6 @@ impl Plugin for MouseLogicPlugin {
                 .run_if(in_state(MenuState::Game))
                 .run_if(mouse_is_in_world),
         );
-        app.add_systems(
-            PreUpdate,
-            update_drag_container.run_if(in_state(MenuState::Game)).run_if(mouse_is_in_world),
-        );
         // After the mouse handler, so that a release in the same frame comes first
         app.add_systems(
             PreUpdate,
@@ -51,9 +55,13 @@ impl Plugin for MouseLogicPlugin {
     }
 }
 
+/// Return whether the mouse is free for the game, which it is unless the debug inspector is using
+/// it. In an app without the plugin of the debug inspector, nothing else uses the mouse.
 #[cfg(feature = "debug-inspector")]
-fn mouse_is_in_world(value: Res<crate::debug_inspector::DebugInspectorIsUsingMouse>) -> bool {
-    !**value
+fn mouse_is_in_world(
+    value: Option<Res<crate::debug_inspector::DebugInspectorIsUsingMouse>>,
+) -> bool {
+    value.is_none_or(|value| !**value)
 }
 
 #[cfg(not(feature = "debug-inspector"))]
